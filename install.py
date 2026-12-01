@@ -1,0 +1,485 @@
+"""
+##############################################################################################
+# install.py version 1.0.0-beta -- installer for weewx-radar
+#  Copyright (C) 2026 Ian Millard, Sean Balfour
+#  GPLv3
+##############################################################################################
+    weectl extension install weewx-radar-1.0.0-beta.zip
+    weectl extension install weewx-radar-1.0.0-beta.zip -- --no-prompt   (keep every current value)
+    weectl extension uninstall weewx-radar
+
+The installer asks for the radar's options -- LibreWXR server, colour
+scheme, CARTO key, the standalone page, the generic widget, and the radar
+in Seasons and Belchertown reports if there are any. Enter keeps the
+current value (a fresh install's default); a stored CARTO key is never
+shown. It then copies the web files to HTML_ROOT/radar, carrying on past
+any file it can't write and listing those at the end; the copies get the
+install time, so WeeWX's FTP upload sends them. weewxd copies them again at
+start if anything is missing or out of date ([Radar] sync_web).
+"""
+import os
+import sys
+
+try:
+    import configobj
+    from weecfg.extension import ExtensionInstaller
+except ImportError:          # imported by the tests without WeeWX
+    configobj = None
+    ExtensionInstaller = dict
+
+VERSION = "1.0.0-beta"
+NAME = "weewx-radar"
+
+
+def loader():
+    return RadarInstaller()
+
+
+# ---------------------------------------------------------------------- what is installed
+
+# Every file of the extension, so that 'weectl extension uninstall' can
+# remove them (it reads this list from the saved copy of install.py,
+# without the files beside it). tools/check_version.py checks it against
+# the tree.
+WEB_FILES = [
+    'index.html', 'widget.html', 'embed.js',
+    'js/weewx-radar.js', 'js/borders.json',
+    'js/leaflet-1.9.4/leaflet.js', 'js/leaflet-1.9.4/leaflet.css', 'js/leaflet-1.9.4/LICENSE.txt',
+    'js/leaflet-1.9.4/images/layers.png', 'js/leaflet-1.9.4/images/layers-2x.png',
+    'js/leaflet-1.9.4/images/marker-icon.png', 'js/leaflet-1.9.4/images/marker-icon-2x.png',
+    'js/leaflet-1.9.4/images/marker-shadow.png',
+    'lang/strings.json',
+]
+FILES = [('bin/user', ['bin/user/weewx_radar.py', 'bin/user/weewx_radar_places.tsv.gz']),
+         ('skins/Radar', ['skins/Radar/README.txt'])]     # so that uninstalling removes skins/Radar/ too
+for _d in sorted({os.path.dirname(f) for f in WEB_FILES}):
+    FILES.append(('skins/Radar/web' + ('/' + _d if _d else ''),
+                  ['skins/Radar/web/' + f for f in WEB_FILES if os.path.dirname(f) == _d]))
+
+# [Radar] as a fresh install writes it (strings, as weewx.conf holds them)
+DEFAULTS = (
+    ('enable', 'true'),
+    ('server', 'https://api.librewxr.net'),
+    ('poll_interval', '300'),
+    ('rain_dbz', '15'),
+    ('colour_scheme', '2'),
+    ('carto_key', ''),
+    ('map_brightness', '1'),
+    ('timeout', '20'),
+    ('web_folder', 'radar'),
+    ('page', 'true'),
+    ('widget', 'true'),
+    ('sync_web', 'true'),
+    ('station_wind', 'true'),
+    ('wind_interval', '60'),
+    ('wind_unit', 'auto'),
+    ('rain_unit', 'auto'),
+    ('language', 'auto'),
+    ('places_km', '700'),
+    ('places_rings', '150:0, 350:5000, 700:15000'),
+    ('place_names_max', '70'),
+)
+COMMENTS = {
+    'enable': 'false: the radar service does nothing',
+    'server': 'the public LibreWXR server, or your own (e.g. http://localhost:8080)',
+    'poll_interval': 'seconds between checks for a new radar frame (LibreWXR adds one every 10 min)',
+    'rain_dbz': 'this strong or more at the station counts as rain (15 dBZ ~ 0.3 mm/h)',
+    'colour_scheme': "the radar's colours: LibreWXR scheme 0-14 (2 Universal Blue, 14 Windy)",
+    'carto_key': "optional free CARTO basemaps key (carto.com/basemaps/apikey); empty: OpenStreetMap's map",
+    'map_brightness': "the base map's brightness, 0.3-3",
+    'web_folder': "below HTML_ROOT ('' for HTML_ROOT itself)",
+    'page': 'the standalone radar page, web_folder/index.html',
+    'widget': 'the generic widget for any skin, web_folder/embed.js',
+    'sync_web': 'weewxd copies the web files again when their version differs',
+    'station_wind': "write station.json: the station's own wind at the map's pin",
+    'wind_unit': "mph, kmh, kt, ms, bf; auto: the reports' own",
+    'rain_unit': "mm, in; auto: the reports' own",
+    'language': 'en, de, fr, ... ; auto: the visitor\'s browser',
+    'places_rings': 'place names: up to km : smallest population',
+    'place_names_max': 'most place names drawn at once on the page',
+}
+# taken over from DivumWX's own radar section, if there is one
+DIVUMWX_KEYS = ('server', 'poll_interval', 'rain_dbz', 'colour_scheme', 'carto_key', 'map_brightness', 'timeout')
+
+SCHEMES = ('Black and White', 'Rainviewer Original', 'Universal Blue', 'Titan', 'The Weather Channel',
+           'Meteored', 'NEXRAD Level III', 'Rainbow @ Selex SI', 'Dark Sky', 'Datameteo Valerio', 'Viper HD',
+           'MRMS CREF', '33/40 Max Storm', 'MetService NZ (Dark)', 'Windy')
+
+# What 'weectl extension uninstall' removes from weewx.conf: [Radar], and the
+# key that switches the Seasons hook on (so Seasons shows its own radar
+# again). Belchertown's radar_html is not listed: it may be the owner's own;
+# README says how to put it back.
+UNINSTALL_CONFIG = {
+    'Radar': dict(DEFAULTS),
+    'StdReport': {'SeasonsReport': {'Extras': {'weewx_radar_widget': ''}}},
+}
+
+SEASONS_BEGIN = '## weewx-radar begin'
+SEASONS_END = '## weewx-radar end'
+BELCHERTOWN_MARK = 'data-weewx-radar'
+
+
+# ---------------------------------------------------------------------- helpers
+
+def yes(value):
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'y', 'on')
+
+
+def console_ask(question, default, options=None, hidden=False):
+    """Asks on the console. Enter (or end of input) gives default; an answer
+    not among options is asked again, three times at most. hidden: the
+    default is not shown (a stored key)."""
+    shown = '' if hidden or default in (None, '') else ' [%s]' % default
+    for _ in range(3):
+        try:
+            answer = input('%s%s: ' % (question, shown)).strip()
+        except EOFError:
+            print()
+            return default
+        if not answer:
+            return default
+        if not options or answer in options:
+            return answer
+        print('    please answer one of: %s' % ', '.join(options))
+    return default
+
+
+def module_available(name):
+    try:
+        __import__(name)
+        return True
+    except ImportError:
+        return False
+
+
+def resolve(base, path):
+    return path if os.path.isabs(path) else os.path.join(base, path)
+
+
+def html_root(cfg, report=None):
+    """The absolute HTML_ROOT of [StdReport], or of one report in it."""
+    std = cfg.get('StdReport', {})
+    root = resolve(cfg.get('WEEWX_ROOT', '.'), std.get('HTML_ROOT', 'public_html'))
+    if report is not None and std.get(report, {}).get('HTML_ROOT'):
+        root = resolve(cfg.get('WEEWX_ROOT', '.'), std[report]['HTML_ROOT'])
+    return os.path.abspath(root)
+
+
+def web_dir(cfg):
+    folder = str(cfg.get('Radar', {}).get('web_folder', 'radar')).strip().strip('/')
+    root = html_root(cfg)
+    return os.path.join(root, folder) if folder else root
+
+
+def url_from(cfg, report, target):
+    """The URL of target (a file in the web folder) as a page of the
+    report links to it: relative, so it works wherever the site is served."""
+    rel = os.path.relpath(os.path.join(web_dir(cfg), target), html_root(cfg, report))
+    return rel.replace(os.sep, '/')
+
+
+def reports_with_skin(cfg, skin):
+    std = cfg.get('StdReport', {})
+    return [name for name in std.sections if str(std[name].get('skin', '')) == skin] if hasattr(std, 'sections') \
+        else [name for name, v in std.items() if isinstance(v, dict) and str(v.get('skin', '')) == skin]
+
+
+def merge_defaults(cfg):
+    """[Radar] with every default the station doesn't have yet, taking
+    over DivumWX's radar settings ([DivumWXRadar]) on a first install.
+    Returns the keys taken from DivumWX."""
+    fresh = 'Radar' not in cfg
+    if fresh:
+        cfg['Radar'] = {}
+        if hasattr(cfg, 'comments'):
+            cfg.comments['Radar'] = ['', '#' * 78, '# weewx-radar: LibreWXR radar map, nowcast and widget',
+                                     '# (README.md of github.com/Millardiang/weewx-radar)', '#' * 78, '']
+    section = cfg['Radar']
+    taken = []
+    if fresh and 'DivumWXRadar' in cfg:
+        for key in DIVUMWX_KEYS:
+            if str(cfg['DivumWXRadar'].get(key, '')).strip():
+                section[key] = cfg['DivumWXRadar'][key]
+                taken.append(key)
+    for key, value in DEFAULTS:
+        if key not in section:
+            section[key] = value
+            if key in COMMENTS and hasattr(section, 'inline_comments'):
+                section.inline_comments[key] = '# ' + COMMENTS[key]
+    return taken
+
+
+# ---------------------------------------------------------------------- Seasons
+
+SEASONS_BLOCK = '''## weewx-radar begin -- added by the weewx-radar installer. While this
+## report's [[[Extras]]] has weewx_radar_widget (the installer sets it,
+## 'weectl extension uninstall weewx-radar' removes it) the radar widget is
+## shown here; otherwise the skin's own radar below, unchanged.
+#if 'weewx_radar_widget' in $Extras
+<div id='radar_widget' class="widget">
+  <div class="widget_title">
+    Radar
+    <a class="widget_control"
+      onclick="toggle_widget('radar')">&diams;</a>
+  </div>
+  <div class="widget_contents">
+    <iframe src="$Extras.weewx_radar_widget" title="Radar" loading="lazy"
+      style="display:block;width:350px;max-width:100%;height:300px;border:1px solid var(--section-border-color);margin-top:4px"></iframe>
+  </div>
+</div>
+#else
+'''
+
+
+def _header_len(lines):
+    """Lines at the top of a .inc to keep above the block: ## comments,
+    #errorCatcher, #encoding and blank lines."""
+    n = 0
+    for line in lines:
+        s = line.strip()
+        if s == '' or s.startswith('##') or s.startswith('#errorCatcher') or s.startswith('#encoding'):
+            n += 1
+        else:
+            break
+    return n
+
+
+def seasons_hook(text):
+    """radar.inc with the weewx-radar block wrapped round the skin's own
+    radar. Already there: returned as it is."""
+    if SEASONS_BEGIN in text:
+        return text
+    lines = text.splitlines(True)
+    n = _header_len(lines)
+    body = ''.join(lines[n:])
+    if body and not body.endswith('\n'):
+        body += '\n'
+    return ''.join(lines[:n]) + SEASONS_BLOCK + body + '#end if\n' + SEASONS_END + '\n'
+
+
+def seasons_unhook(text):
+    """radar.inc as it was before seasons_hook."""
+    if SEASONS_BEGIN not in text:
+        return text
+    head, rest = text.split(SEASONS_BEGIN, 1)
+    body = rest.split('#else\n', 1)[1]
+    body = body.rsplit(SEASONS_END, 1)[0]
+    body = body.rsplit('#end if\n', 1)[0]
+    return head + body
+
+
+# ---------------------------------------------------------------------- Belchertown
+
+def belchertown_html(url, height):
+    try:
+        h = max(200, int(float(height)))
+    except (TypeError, ValueError):
+        h = 360
+    # no commas: weewx.conf would read the value as a list
+    return ('<iframe %s src="%s" title="Radar" loading="lazy" '
+            'style="display:block;width:100%%;height:%dpx;border:0"></iframe>' % (BELCHERTOWN_MARK, url, h))
+
+
+def is_ours(html):
+    return BELCHERTOWN_MARK in str(html or '')
+
+
+# ---------------------------------------------------------------------- configuration
+
+def configure_radar(cfg, printer, ask=console_ask, pillow_available=None, skin_dir=None):
+    """Asks the questions and sets weewx.conf. Enter keeps the current value.
+    Returns {'page', 'widget', 'seasons': [reports], 'belchertown': [reports]}.
+
+    ask(question, default, options, hidden) -> answer (default on Enter).
+    skin_dir(skin) -> the folder of that skin (to check Belchertown is there)."""
+    if pillow_available is None:
+        pillow_available = module_available('PIL')
+    fresh = 'Radar' not in cfg          # first install: yes to the skins; later, what was chosen
+    taken = merge_defaults(cfg)
+    r = cfg['Radar']
+    if taken:
+        printer.out("Took over DivumWX's radar settings ([DivumWXRadar]): %s" % ', '.join(taken), level=1)
+
+    printer.out('weewx-radar options (Enter keeps the value in brackets):', level=1)
+    server = ask('LibreWXR server', str(r.get('server') or 'https://api.librewxr.net'), None, False)
+    if server.startswith('http://') or server.startswith('https://'):
+        r['server'] = server.rstrip('/')
+    else:
+        printer.out('    not a web address; kept %s' % r['server'], level=1)
+
+    printer.out('Radar colour schemes: ' + ', '.join('%d %s' % (i, n) for i, n in enumerate(SCHEMES)), level=1)
+    current = str(r.get('colour_scheme', '2'))
+    r['colour_scheme'] = ask('Radar colour scheme (0-14)', current if current.isdigit() else '2',
+                             [str(i) for i in range(len(SCHEMES))], False)
+
+    # The key is never shown: Enter keeps it, 'none' removes it.
+    have = str(r.get('carto_key', '') or '').strip()
+    if have:
+        q = "CARTO basemaps key: one is already configured (Enter keeps it, 'none' removes it)"
+    else:
+        q = ("CARTO basemaps key, for CARTO's map (free at carto.com/basemaps/apikey; "
+             "leave blank for OpenStreetMap's map)")
+    key = ask(q, '', None, True).strip()
+    if key.lower() == 'none':
+        r['carto_key'] = ''
+    elif key:
+        r['carto_key'] = key
+
+    yn = ['y', 'n', 'yes', 'no']
+    r['page'] = 'true' if yes(ask('Install the standalone radar page (%s/index.html)? (y/n)' % r['web_folder'],
+                                  'y' if yes(r['page']) else 'n', yn, False)) else 'false'
+    r['widget'] = 'true' if yes(ask('Install the generic widget, to add the radar to any skin (embed.js)? (y/n)',
+                                    'y' if yes(r['widget']) else 'n', yn, False)) else 'false'
+
+    done = {'page': yes(r['page']), 'widget': yes(r['widget']), 'seasons': [], 'belchertown': []}
+    std = cfg.setdefault('StdReport', {})
+
+    for rep in reports_with_skin(cfg, 'Seasons'):
+        extras = std[rep].get('Extras', {})
+        on = 'weewx_radar_widget' in extras
+        if yes(ask('Show the radar in the Seasons report [[%s]]? (y/n)' % rep, 'y' if on or fresh else 'n', yn, False)):
+            std[rep].setdefault('Extras', {})['weewx_radar_widget'] = url_from(cfg, rep, 'widget.html?theme=light')
+            done['seasons'].append(rep)
+        elif on:
+            del std[rep]['Extras']['weewx_radar_widget']
+            if not std[rep]['Extras']:
+                del std[rep]['Extras']
+
+    for rep in reports_with_skin(cfg, 'Belchertown'):
+        if skin_dir and not os.path.isdir(skin_dir('Belchertown')):
+            continue
+        extras = std[rep].get('Extras', {})
+        old = extras.get('radar_html', '')
+        theirs = str(old or '').strip() and not is_ours(old)
+        q = 'Use the radar widget as the radar of the Belchertown report [[%s]]?' % rep
+        if theirs:
+            q += ' (replaces your own radar_html, kept in [Radar] belchertown_radar_html)'
+        default = 'y' if is_ours(old) or (fresh and not theirs) else 'n'
+        if yes(ask(q + ' (y/n)', default, yn, False)):
+            ex = std[rep].setdefault('Extras', {})
+            if theirs:
+                r['belchertown_radar_html'] = old
+            ex['radar_html'] = belchertown_html(url_from(cfg, rep, 'widget.html'), ex.get('radar_height', 360))
+            done['belchertown'].append(rep)
+        elif is_ours(old):
+            std[rep]['Extras']['radar_html'] = r.pop('belchertown_radar_html', '')
+
+    if not pillow_available:
+        printer.out('WARNING: Pillow (the Python imaging library) is not installed. The radar map will work, '
+                    'but the nowcast at the station needs it: pip install Pillow (in the Python that runs weewxd).',
+                    level=1)
+    return done
+
+
+def apply_seasons_hook(path, printer):
+    """Wraps the skin's radar.inc (once). A copy of the original is kept
+    beside it. Returns True if radar.inc has the block."""
+    try:
+        with open(path, encoding='utf-8') as fh:
+            text = fh.read()
+    except OSError as e:
+        printer.out('WARNING: cannot read %s (%s): the Seasons radar is not added' % (path, e), level=1)
+        return False
+    new = seasons_hook(text)
+    if new == text:
+        return True
+    try:
+        backup = path + '.before-weewx-radar'
+        if not os.path.exists(backup):
+            with open(backup, 'w', encoding='utf-8') as fh:
+                fh.write(text)
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write(new)
+        printer.out('Added the radar to %s (the original kept as %s)' % (path, os.path.basename(backup)), level=1)
+        return True
+    except OSError as e:
+        printer.out('WARNING: cannot write %s (%s): the Seasons radar is not added; re-run with sudo' % (path, e),
+                    level=1)
+        return False
+
+
+def load_service_module(path):
+    """bin/user/weewx_radar.py as just installed (for copy_tree)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('weewx_radar_for_install', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def copy_web(mod, source, dest, exclude, printer):
+    """The web files to the web folder; carries on past failures, lists them."""
+    copied, failed = mod.copy_tree(source, dest, exclude=exclude)
+    printer.out('Copied %d radar web files to %s' % (len(copied), dest), level=1)
+    if not failed:
+        return True
+    printer.out('WARNING: %d file(s) or folder(s) could NOT be written to %s, so parts of the radar '
+                'will be missing or out of date:' % (len(failed), dest), level=1)
+    for rel, e in failed[:15]:
+        printer.out('    %s  (%s)' % (rel, getattr(e, 'strerror', None) or e), level=1)
+    if len(failed) > 15:
+        printer.out('    ... and %d more' % (len(failed) - 15), level=1)
+    printer.out('Usually these belong to another user (e.g. root from an earlier sudo install). Either\n'
+                '    (a) re-run this install with sudo, or\n'
+                '    (b) sudo chown -R $(whoami) %s and re-run it, or\n'
+                '    (c) leave it to weewxd: it copies missing or out-of-date files when it starts\n'
+                '        ([Radar] sync_web), if its own user can write there.' % dest, level=1)
+    return False
+
+
+def summary(cfg, done, printer):
+    web = web_dir(cfg)
+    printer.out('', level=1)
+    printer.out('weewx-radar is set up. Restart weewxd; radar.json appears within a minute in %s/jsondata/.' % web,
+                level=1)
+    if done['page']:
+        printer.out('  Radar page:  <your site>/%s/index.html' % cfg['Radar']['web_folder'], level=1)
+    for rep in done['seasons']:
+        printer.out('  Seasons [[%s]]: the radar widget replaces the Radar box' % rep, level=1)
+    for rep in done['belchertown']:
+        printer.out("  Belchertown [[%s]]: the radar widget is the home page's radar (radar_html)" % rep, level=1)
+    if done['widget']:
+        folder = cfg['Radar']['web_folder']
+        printer.out('  Any other skin: put these two lines in a page where the radar should be\n'
+                    '  (the path from that page to %s/; view="nowcast" for the rain at the station):\n'
+                    '      <div data-weewx-radar style="height:300px"></div>\n'
+                    '      <script src="%s/embed.js" async></script>' % (folder, folder or '.'), level=1)
+
+
+class RadarInstaller(ExtensionInstaller):
+    def __init__(self):
+        super().__init__(
+            version=VERSION,
+            name=NAME,
+            description='LibreWXR radar for any skin: a radar page, a widget, and the rain nowcast at the station',
+            author='Ian Millard, Sean Balfour',
+            author_email='',
+            report_services='user.weewx_radar.RadarService',
+            config=UNINSTALL_CONFIG,
+            files=FILES,
+        )
+        self.prompt = True
+
+    def process_args(self, args):
+        if args and '--no-prompt' in args:
+            self.prompt = False
+
+    def configure(self, engine):
+        cfg, printer = engine.config_dict, engine.printer
+        skin_root = engine.root_dict.get('SKIN_DIR') or resolve(cfg.get('WEEWX_ROOT', '.'), 'skins')
+        ask = console_ask if self.prompt else (lambda q, d, o=None, h=False: d)
+        done = configure_radar(cfg, printer, ask, skin_dir=lambda s: os.path.join(skin_root, s))
+        # weewx.conf is set here; nothing for weectl to merge in ('config'
+        # stays in the saved install.py for uninstalling)
+        self.pop('config', None)
+        if getattr(engine, 'dry_run', False):
+            printer.out('Dry run: no web files copied, no skin changed', level=1)
+            return True
+        for rep in done['seasons']:
+            skin = str(cfg['StdReport'][rep].get('skin', 'Seasons'))
+            apply_seasons_hook(os.path.join(skin_root, skin, 'radar.inc'), printer)
+        mod = load_service_module(os.path.join(engine.root_dict['USER_DIR'], 'weewx_radar.py'))
+        copy_web(mod, os.path.join(skin_root, 'Radar', 'web'), web_dir(cfg),
+                 mod.web_files_excluded(done['page'], done['widget']), printer)
+        summary(cfg, done, printer)
+        return True

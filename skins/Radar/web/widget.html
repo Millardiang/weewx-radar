@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<!--
+##############################################################################################
+# widget.html version 1.0.0-beta -- weewx-radar: the radar widget
+#  Copyright (C) 2026 Ian Millard, Sean Balfour
+#  GPLv3
+##############################################################################################
+The radar as a small card, for an iframe in any skin (embed.js makes one;
+the Seasons and Belchertown hooks use it directly). It fills its frame.
+  ?view=map      (default) just the map: the last hour and the nowcast played
+                 once, then the latest radar; look-only; a click opens the
+                 radar page; the credits are in the hover tip
+  ?view=strip    the map, live (drag, zoom), with the timeline and credits
+  ?view=nowcast  the rain at the station: minutes to rain or until dry, the
+                 last and next hour as bars, the nearest rain
+Also ?lang= ?wind= ?rain= ?theme= ?zoom= ?scheme= (as the radar page).
+Radar: LibreWXR (github.com/JoshuaKimsey/LibreWXR) by Joshua Kimsey,
+AGPL-3.0-or-later; public server api.librewxr.net, CC BY 4.0.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Radar</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&family=IBM+Plex+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="js/leaflet-1.9.4/leaflet.css">
+<style>
+:root, [data-theme="light"]{
+  --wr-accent:#B45309; --wr-good:#2ecc71; --wr-warn:#e6a23c; --wr-danger:#e74c3c;
+  --wr-bg:#FFFFFF; --wr-text:#1D2C4E; --wr-muted:#5C6672; --wr-border:#C9CFD8;
+  --wr-panel:rgba(255,255,255,.82); --wr-nowcast:#3b6fc0; --wr-past:#7d8aa8;
+}
+[data-theme="dark"]{
+  --wr-accent:#D3A94C;
+  --wr-bg:#111834; --wr-text:#E9E4D4; --wr-muted:#8B93B8; --wr-border:#2A3358;
+  --wr-panel:rgba(17,24,52,.8); --wr-nowcast:#7fb6ff;
+}
+*{ box-sizing:border-box; }
+html, body{ margin:0; padding:0; height:100%; overflow:hidden; }
+body{ background:transparent; color:var(--wr-text); font-family:Lexend,'Helvetica Neue',Helvetica,Arial,sans-serif; font-size:12px; }
+#box{ position:absolute; inset:0; overflow:hidden; background:#626a78; }
+#map{ position:absolute; inset:0; }
+.leaflet-container{ font-family:inherit; }
+#link{ position:absolute; inset:0; z-index:900; display:block; }
+#chip{
+  position:absolute; right:6px; top:6px; z-index:950; display:flex; align-items:center; gap:4px;
+  padding:1px 7px; border-radius:999px; background:rgba(0,0,0,.55); color:#fff; font:10px 'IBM Plex Mono',ui-monospace,monospace;
+  white-space:nowrap; pointer-events:none;
+}
+#chip i{ width:6px; height:6px; border-radius:50%; background:#999; }
+#bar{
+  position:absolute; left:0; right:0; bottom:0; z-index:960; display:none; align-items:center; gap:7px; padding:3px 8px;
+  background:var(--wr-panel);
+}
+#play{ flex:0 0 auto; width:20px; height:20px; padding:0; border-radius:50%; border:1px solid var(--wr-border); background:transparent;
+       color:var(--wr-text); cursor:pointer; display:flex; align-items:center; justify-content:center; }
+#segs{ flex:1 1 auto; display:flex; align-items:center; gap:2px; height:12px; }
+#segs span{ flex:1 1 0; height:6px; border-radius:2px; cursor:pointer; background:var(--wr-past); opacity:.5; }
+#segs span.nowcast{ background:var(--wr-nowcast); }
+#segs span.seen{ opacity:.95; }
+#segs span.on{ height:11px; opacity:1; background:var(--wr-text); }
+#when{ flex:0 0 auto; font:9px 'IBM Plex Mono',ui-monospace,monospace; white-space:nowrap; }
+#when.nowcast{ color:var(--wr-nowcast); }
+#credit{ position:absolute; right:4px; top:22px; z-index:950; display:none; max-width:calc(100% - 8px); padding:1px 5px; border-radius:3px;
+         background:var(--wr-panel); font-size:8px; line-height:1.35; text-align:right; }
+#credit a{ color:inherit; }
+body.strip #bar{ display:flex; }
+body.strip #credit{ display:block; }
+body.strip #link{ display:none; }
+#msg{ position:absolute; inset:0; z-index:970; display:none; align-items:center; justify-content:center; padding:12px; text-align:center;
+      font-size:11px; color:#fff; background:#626a78; }
+
+/* the nowcast view */
+#now{ position:absolute; inset:0; display:none; background:var(--wr-bg); }
+body.nowcast #now{ display:block; }
+body.nowcast #box{ display:none; }
+#now .left{ position:absolute; left:0; top:0; bottom:16px; width:60%; padding:10px 12px; display:flex; flex-direction:column; justify-content:center; gap:4px; }
+#now .rule{ position:absolute; left:60%; top:6px; bottom:6px; width:1px; background:var(--wr-border); }
+#now .facts{ position:absolute; left:60%; right:0; top:0; bottom:16px; padding:0 10px 0 12px; display:flex; flex-direction:column; justify-content:center; gap:9px; overflow:hidden; }
+#now .hero{ display:flex; align-items:baseline; gap:6px; min-width:0; }
+#now .hero b{ font-size:40px; font-weight:500; line-height:1; white-space:nowrap; }
+#now .hero b.words{ font-size:30px; }
+#now .hero span{ font-size:14px; color:var(--wr-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#now .sub{ font-size:11px; color:var(--wr-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#now svg{ display:block; width:100%; height:46px; margin-top:4px; overflow:visible; }
+#now .axis{ font:8px 'IBM Plex Mono',ui-monospace,monospace; color:var(--wr-muted); display:flex; justify-content:space-between; }
+#now .k{ display:block; font-size:8.5px; font-weight:500; letter-spacing:.08em; text-transform:uppercase; color:var(--wr-accent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#now .v{ display:block; font:12px 'IBM Plex Mono',ui-monospace,monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#now .credit{ position:absolute; right:8px; bottom:3px; font:8px 'IBM Plex Mono',ui-monospace,monospace; opacity:.7; white-space:nowrap; }
+#now .credit a{ color:inherit; }
+</style>
+</head>
+<body>
+<div id="box">
+  <div id="map"></div>
+  <a id="link" target="_top" aria-label="Open the larger radar map" data-i18n-attr="aria-label:Open the larger radar map"></a>
+  <div id="chip"><i id="dot"></i><span id="time">&hellip;</span></div>
+  <div id="credit"></div>
+  <div id="bar"><button id="play" type="button"></button><div id="segs"></div><span id="when"></span></div>
+  <div id="msg"></div>
+</div>
+<div id="now">
+  <div class="left"><div class="hero"><b id="nHero"></b><span id="nUnit"></span></div><div class="sub" id="nSub"></div>
+    <svg id="nBars" preserveAspectRatio="none"></svg><div class="axis"><span>&minus;1h</span><span id="nNow">Now</span><span>+1h</span></div></div>
+  <div class="rule"></div>
+  <div class="facts" id="nFacts"></div>
+  <div class="credit"><span data-i18n="Radar">Radar</span>: <a href="https://github.com/JoshuaKimsey/LibreWXR" target="_blank" rel="noopener">LibreWXR</a></div>
+</div>
+
+<script src="js/leaflet-1.9.4/leaflet.js"></script>
+<script src="js/weewx-radar.js"></script>
+<script>
+(function(){
+  var R = window.WeewxRadar;
+  var $ = function(id){ return document.getElementById(id); };
+  var msg = $('msg');
+  function fail(text){ msg.textContent = text; msg.style.display = 'flex'; }
+  if (!R) { fail('Radar unavailable (js/weewx-radar.js)'); return; }
+  var T = R.T, esc = R.esc, Q = R.query;
+  var view = Q.get('view') || 'map';
+  if (view !== 'strip' && view !== 'nowcast') view = 'map';
+  document.body.classList.add(view);
+
+  var FRAME_MS = 550, PAST_SHOWN = 7, MAPS_REFRESH_MS = 2 * 60 * 1000, CFG_POLL_MS = 60 * 1000;
+  var cfg = null, rm = null, onScreen = true, unplayed = false;
+  var dot = $('dot'), time = $('time'), link = $('link');
+
+  function setChip(){
+    if (!cfg || !cfg.frame_time || view === 'nowcast') return;
+    // green while radar.json's frame is recent, amber if older or the service reports an error
+    dot.style.background = Date.now() - cfg.frame_time * 1000 < 30 * 60 * 1000 && !cfg.error ? 'var(--wr-good)' : 'var(--wr-warn)';
+  }
+  function tip(){
+    // the owner's choice: no credits line on the small card; they are the tip's last line
+    var t = cfg && cfg.page !== false ? T('Open the larger radar map') + '\n' : '';
+    t += T('Drag to pan, scroll or pinch to zoom; the amber pin marks the weather station.').split(';').pop().trim() + '\n';
+    var c = document.createElement('div'); c.innerHTML = rm ? rm.credits(false) : '';
+    return t + c.textContent;
+  }
+
+  // ---- the map views
+  function playIcon(playing){
+    $('play').innerHTML = playing
+      ? '<svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><rect x="1" y="0.5" width="2" height="7" fill="currentColor"/><rect x="5" y="0.5" width="2" height="7" fill="currentColor"/></svg>'
+      : '<svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M1.5 0.5 L7.5 4 L1.5 7.5 Z" fill="currentColor"/></svg>';
+    $('play').setAttribute('aria-label', playing ? T('Pause the radar') : T('Play the radar'));
+  }
+  function frameLabel(i){ var l = rm.label(i), f = rm.radarFrames[i], n = rm.radarFrames[rm.nowIdx];
+    var mins = Math.round((f.time - n.time) / 60);
+    return l[0] + ' · ' + (mins === 0 ? T('latest') : mins < 0 ? mins + ' min' : '+' + mins + ' min ' + T('nowcast')); }
+  function drawSegs(frames){
+    var segs = $('segs'); segs.innerHTML = '';
+    frames.forEach(function(f, i){
+      var b = document.createElement('span');
+      if (f.kind === 'nowcast') b.className = 'nowcast';
+      b.title = frameLabel(i);
+      b.addEventListener('click', function(){ rm.stop(); rm.show(i); });
+      segs.appendChild(b);
+    });
+    time.textContent = R.hhmm(frames[rm.nowIdx].time);
+    setChip();
+  }
+  function onShow(idx){
+    Array.prototype.forEach.call($('segs').children, function(b, k){ b.className = (rm.radarFrames[k].kind === 'nowcast' ? 'nowcast' : '') + (k === idx ? ' on' : k <= idx ? ' seen' : ''); });
+    $('when').textContent = frameLabel(idx);
+    $('when').className = rm.radarFrames[idx].kind === 'nowcast' ? 'nowcast' : '';
+  }
+  // Played once while it can be seen; otherwise shows the latest, and plays when next seen.
+  function frames(){
+    var seen = onScreen && !document.hidden;
+    rm.loadFrames(PAST_SHOWN, false).then(function(changed){
+      if (!changed) return;
+      if (seen) rm.play(FRAME_MS); else unplayed = true;
+    });
+  }
+  function playWhenSeen(){ if (unplayed && onScreen && !document.hidden && rm) { unplayed = false; rm.play(FRAME_MS); } }
+
+  function startMap(){
+    R.watchTheme(function(t){ if (rm) rm.setTheme(t); });
+    var live = view === 'strip';
+    rm = new R.RadarMap($('map'), cfg, 'widget', {
+      onFrames: drawSegs, onShow: onShow, onPlay: playIcon,
+      onStatus: function(cls){ if (cls === 'error') dot.style.background = 'var(--wr-danger)'; },
+      onBase: function(){ if (rm) { $('credit').innerHTML = rm.credits(false); link.title = tip(); } }
+    });
+    rm.interactive(live);
+    if (live) window.L.control.zoom({ position: 'topleft' }).addTo(rm.map);
+    $('credit').innerHTML = rm.credits(false);
+    if (cfg.page !== false) link.href = 'index.html' + location.search.replace(/([?&])view=[^&]*&?/, '$1').replace(/[?&]$/, '');
+    else link.removeAttribute('href');
+    link.title = tip();
+    rm.setWind(true);
+    frames();
+    setInterval(function(){ if (!document.hidden && onScreen) frames(); }, MAPS_REFRESH_MS);
+    setInterval(function(){ if (!document.hidden && onScreen) rm.readOwn(); }, 60 * 1000);
+    setInterval(function(){ if (!document.hidden && onScreen) rm.refreshWind(); }, 15 * 60 * 1000);
+    document.addEventListener('visibilitychange', function(){ if (!document.hidden) { frames(); playWhenSeen(); } });
+    $('play').addEventListener('click', function(){ if (rm.timer) rm.stop(); else rm.play(FRAME_MS); });
+    playIcon(false);
+    if ('ResizeObserver' in window) new ResizeObserver(function(){ rm.resize(); }).observe($('box'));
+  }
+
+  // ---- the nowcast view: the rain at the station, from radar.json
+  function minsTo(sec){ return Math.max(0, Math.round((sec * 1000 - Date.now()) / 60000)); }
+  function fact(k, v){ return '<div><span class="k">' + esc(k) + '</span><span class="v">' + esc(v) + '</span></div>'; }
+  function renderNowcast(){
+    R.watchTheme(function(){});
+    if (!R.fresh(cfg)) {
+      $('nHero').textContent = '—'; $('nUnit').textContent = ''; $('nSub').textContent = T('Radar unavailable') + (cfg && cfg.error ? ' (' + cfg.error + ')' : '');
+      $('nFacts').innerHTML = ''; $('nBars').innerHTML = ''; return;
+    }
+    var d = cfg, frames = d.frames, nowF = null;
+    frames.forEach(function(f){ if (f.kind === 'past' && f.time === d.frame_time) nowF = f; });
+    var rateNow = nowF ? (nowF.rate || 0) : 0, near = d.nearest;
+    var nearText = !near ? T('None within 90 km') : near.km < 2 ? T('Here') : Math.round(near.km) + ' km ' + near.dir;
+    var hero = '', unit = '', sub = '', words = false;
+    if (d.raining) {
+      var snowNow = nowF && nowF.snow;
+      if (d.end) { hero = String(minsTo(d.end.time)); unit = T('min until dry'); }
+      else { hero = T(snowNow ? 'Snowing' : 'Raining'); words = true; }
+      sub = T(snowNow ? 'Snow now' : 'Rain now') + ' · ' + R.rateText(rateNow);
+    } else if (d.start) {
+      hero = String(minsTo(d.start.time)); unit = T(d.start.snow ? 'min to snow' : 'min to rain');
+      sub = d.peak ? T('Peak') + ' ' + R.rateText(d.peak.rate) + ' ' + T('at') + ' ' + R.hhmm(d.peak.time) : '';
+    } else {
+      hero = T('Dry'); unit = T('next hour'); words = true;
+      sub = T('Nearest rain') + ' ' + nearText;
+    }
+    $('nHero').textContent = hero; $('nHero').className = words ? 'words' : '';
+    $('nUnit').textContent = unit; $('nSub').textContent = sub;
+    // the last hour and the next as bars, in the radar's own colours; a line at now
+    var scheme = parseInt(R.stored('radarColourScheme'), 10);
+    if (!(scheme >= 0)) scheme = typeof d.colour_scheme === 'number' ? d.colour_scheme : 2;
+    var top = Math.max(2, d.peak ? d.peak.rate : 0, rateNow), n = frames.length, w = 100 / n, svg = '';
+    var nPast = frames.filter(function(f){ return f.kind === 'past'; }).length;
+    frames.forEach(function(f, i){
+      var r = f.rate || 0, h = r > 0 ? Math.max(3, Math.sqrt(r / top) * 44) : 1;
+      svg += '<rect x="' + (i * w + w * 0.12).toFixed(2) + '" y="' + (46 - h).toFixed(1) + '" width="' + (w * 0.76).toFixed(2) + '" height="' + h.toFixed(1) +
+        '" fill="' + (r > 0 ? R.schemeColour(scheme, r) : 'var(--wr-border)') + '"' + (f.kind === 'past' && r > 0 ? ' opacity="0.75"' : '') + '><title>' +
+        R.hhmm(f.time) + ' ' + (r > 0 ? R.rateText(r) : '0') + '</title></rect>';
+    });
+    svg += '<line x1="' + (nPast * w).toFixed(2) + '" x2="' + (nPast * w).toFixed(2) + '" y1="0" y2="46" stroke="var(--wr-text)" stroke-width="0.4" stroke-dasharray="1.5 1.5" vector-effect="non-scaling-stroke"/>';
+    $('nBars').setAttribute('viewBox', '0 0 100 46'); $('nBars').innerHTML = svg;
+    $('nNow').textContent = T('Now');
+    $('nFacts').innerHTML = fact(T('Nearest rain'), nearText) + fact(T('Rain now'), rateNow > 0 ? R.rateText(rateNow) : T('None')) +
+      fact(T('Radar frame'), R.hhmm(d.frame_time)) + (d.error ? fact(T('LibreWXR'), d.error) : '');
+  }
+
+  // ---- radar.json, read every minute: new frames at once, settings followed
+  function poll(){
+    if (document.hidden) return;
+    R.jsonData('radar.json').then(function(j){
+      var seen = cfg && cfg.frame_time;
+      cfg = j;
+      if (view === 'nowcast') { renderNowcast(); return; }
+      rm.setConfig(j); setChip();
+      if (j.frame_time && j.frame_time !== seen && onScreen) frames();
+    }).catch(function(){});
+  }
+
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(function(entries){ onScreen = entries[entries.length - 1].isIntersecting; if (onScreen) setTimeout(playWhenSeen, 0); })
+      .observe(document.body);
+  }
+  R.start().then(function(c){
+    cfg = c;
+    document.title = T('Radar') + (cfg.station ? ' — ' + cfg.station : '');
+    if (view === 'nowcast') renderNowcast(); else startMap();
+    setInterval(poll, CFG_POLL_MS);
+    if (view === 'nowcast') setInterval(renderNowcast, 30 * 1000);       // the minutes count down
+  }).catch(function(e){
+    var what = e.leaflet ? e.message : e.status === 404 ? 'jsondata/radar.json' : e.message;
+    if (view === 'nowcast') { document.body.classList.remove('nowcast'); }
+    fail(T('Radar unavailable') + ' (' + what + ')');
+    console.warn('weewx-radar:', e.message);
+  });
+})();
+</script>
+</body>
+</html>
