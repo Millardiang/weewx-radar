@@ -51,6 +51,15 @@ First release of weewx-radar. It is the LibreWXR radar from DivumWX-3 (3.0.0β),
 - Fixed: CARTO's label tiles are no longer fetched for a moment before `places.json` arrives.
 - If something is missing, the map says which file: `js/leaflet-1.9.4/leaflet.js` or `jsondata/radar.json`.
 
+### The radar page in the skin's own look
+- When the widget is clicked, the radar page now opens in the look of the skin it came from, not DivumWX's.
+- **Seasons:** the installer writes a Seasons page, `radar.html` (from `radar.html.tmpl`): Seasons' title bar, "❰ Current Conditions", Open Sans, blue `#4282b4`, grey borders, square corners, and underlined choices like its day/week/month/year buttons. The Radar box's title links to it.
+- **Belchertown:** the installer writes a page of Belchertown's own, `radar/` (or `radar-map/`), as Belchertown's documentation describes: its header, menu, page header and footer; Roboto, `#337ab7`, light and dark. It also adds **Radar** to Belchertown's menu (`menu.inc`, guarded so uninstalling hides it).
+- Both pages are built by the skin's own report, through `[[[CheetahGenerator]]]` in weewx.conf, with `skin.conf` unchanged. Uninstalling removes them. Templates of the owner's own are never overwritten.
+- `index.html` takes `?skin=seasons|belchertown|divumwx` for that skin's fonts, colours, corners and buttons, and `?embed=1` for a see-through background inside a skin's page. Without `?skin`, it has a plain look of its own, light or dark. DivumWX's look stays as `?skin=divumwx`.
+- The widget takes `?page=` (the page a click opens) and `?skin=`; `embed.js` takes `data-page` and `data-skin`.
+- In the dark looks, the menus and slider are dark too.
+
 ### Tests and tools
 - `tests/test_service.py`, `test_places.py`: ported.
 - `tests/test_service_extras.py`, `test_install.py`: new.

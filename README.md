@@ -9,7 +9,8 @@ A live rain radar for any WeeWX site, with a Windy-like look:
   - map, the default: plays once, then rests on the latest radar; a click opens the page
   - strip: a live map with the timeline and credits
   - nowcast: minutes to rain or until dry, the last and next hour as bars, and the nearest rain
-- **Hooks for Seasons and Belchertown**, set up by the installer when you say yes.
+- **Hooks for Seasons and Belchertown**, set up by the installer when you say yes. The widget goes on the skin's front page. A click opens a radar page built by the skin itself, with its own header, menu, footer, fonts and colours.
+- **The radar page takes the look of the skin it is opened from.** It has a Seasons look, a Belchertown look (light and dark) and a DivumWX look; standalone, it has a plain look of its own. The map is the same in every skin.
 - **A service** that reads the radar at your station every 5 minutes. It writes the nowcast and the map's settings as small JSON files beside the page.
 
 The radar comes from [LibreWXR](https://github.com/JoshuaKimsey/LibreWXR) by Joshua Kimsey: national radar services worldwide, served free and with open CORS. Visitors' browsers fetch the tiles directly. Your station only reads a few small images.
@@ -69,7 +70,13 @@ If your site is uploaded by FTP or rsync, `HTML_ROOT/radar/` goes with the rest 
 ## Using it
 
 ### The radar page
-`<your site>/radar/index.html`. Link it from your skin's menu. It fills the window, also inside an iframe; add `?embed=1` to drop its title line.
+`<your site>/radar/index.html`, in a plain look of its own, light or dark with the visitor's system. It fills the window, also inside an iframe.
+
+Two parameters put it inside another skin:
+- `?skin=seasons`, `belchertown` or `divumwx` gives it that skin's fonts, colours, corners and buttons.
+- `?embed=1` drops its title line and makes its background see-through, for an iframe in a skin's page.
+
+The installer uses both for the Seasons and Belchertown pages.
 
 ### Any skin: the generic widget
 
@@ -85,27 +92,47 @@ The `src` is the path from your page to the radar folder. Options are attributes
 | `data-view` | `map` (default), `strip`, `nowcast` |
 | `data-height` | px, if the element has no height of its own (300) |
 | `data-theme` | `light`, `dark`, `auto`. By default the widget follows the page's `<body class="dark/light">`, else the visitor's system. |
+| `data-page` | the page a click opens, from the radar folder (e.g. `../radar.html`): a radar page of your skin's own (see below). Default: `index.html` |
+| `data-skin` | `seasons`, `belchertown`, `divumwx`: the look of `index.html` when it opens without `data-page` |
 | `data-lang`, `data-wind`, `data-rain`, `data-zoom` | as the URL parameters below |
 
 Or use an iframe directly: `<iframe src="radar/widget.html?view=nowcast" style="width:100%;height:180px;border:0"></iframe>`.
 
+### A radar page of your skin's own (any skin)
+To have the radar open inside your skin's own layout:
+1. Make a page in your skin with an iframe of `radar/index.html?embed=1` (add `&skin=...` if one of the looks fits).
+2. Give the widget `data-page="../yourpage.html"`.
+
+The Seasons and Belchertown pages below are examples of this.
+
 ### Seasons
-The installer wraps the skin's `radar.inc` in a guarded block. A copy of the original is kept as `radar.inc.before-weewx-radar`. The block shows the widget only for reports whose `[[[Extras]]]` has `weewx_radar_widget`, which the installer sets. Other reports using Seasons show their own radar as before.
+- **The Radar box:** the installer wraps the skin's `radar.inc` in a guarded block, keeping a copy of the original as `radar.inc.before-weewx-radar`. The block shows the widget in the Radar box, and makes the box's title a link to the radar page.
+- **The radar page:** it writes `radar.html.tmpl` into the Seasons skin, for `radar.html`. This is a Seasons page: the title bar, "❰ Current Conditions" and the station's identifier at the foot, with the radar in Seasons' Open Sans, blue and grey. A click on the widget opens it.
+- **weewx.conf:** both are switched on there; `skin.conf` is unchanged.
 
 ```ini
 [StdReport]
     [[SeasonsReport]]
         [[[Extras]]]
-            weewx_radar_widget = radar/widget.html?theme=light
+            weewx_radar_widget = radar/widget.html?theme=light&skin=seasons&page=../radar.html
+            weewx_radar_page = radar/index.html?embed=1&skin=seasons&font=../font/OpenSans.woff2
+            weewx_radar_link = radar.html
+        [[[CheetahGenerator]]]
+            [[[[ToDate]]]]
+                [[[[[weewx_radar]]]]]
+                    template = radar.html.tmpl
 ```
 
-A WeeWX upgrade that replaces the Seasons skin removes the block. Run the installer again to put it back.
+Other reports using Seasons show their own radar as before. A WeeWX upgrade that replaces the Seasons skin removes the block and the page template; run the installer again to put them back. The installer never overwrites a `radar.html.tmpl` of your own: it only rewrites files whose first line is `## weewx-radar page`.
 
 ### Belchertown
-The installer sets Belchertown's `radar_html` to the widget, at Belchertown's `radar_height`. If you had your own `radar_html` and said yes, yours is kept in `[Radar] belchertown_radar_html`, and saying no later puts it back. The widget follows Belchertown's light/dark switch by itself.
+- **The home page's radar:** the installer sets Belchertown's `radar_html` to the widget, at Belchertown's `radar_height`. If you had your own `radar_html` and said yes, yours is kept in `[Radar] belchertown_radar_html`, and saying no later puts it back.
+- **The radar page:** it makes a Belchertown page of its own, as Belchertown's documentation describes ("A page of your own"). The template is `radar/index.html.tmpl` in the skin, built through `[[[CheetahGenerator]]]` in weewx.conf. If Belchertown's site is the radar's own folder's parent, the page goes in `radar-map/` instead. It has the skin's header, menu, page header and footer, with the radar in Roboto and Belchertown's blue, following its light/dark switch.
+- **The menu:** it adds **Radar** to Belchertown's menu in `menu.inc`, after any links of your own. The link is guarded, so it goes when weewx-radar is uninstalled.
+- A click on the widget opens the radar page.
 
 ### URL parameters (page and widget)
-`?lang=de` · `?wind=mph|kmh|kt|ms|bf` · `?rain=mm|in` · `?theme=light|dark|auto` · `?zoom=8` · `?scheme=14` · widget only: `?view=map|strip|nowcast`
+`?lang=de` · `?wind=mph|kmh|kt|ms|bf` · `?rain=mm|in` · `?theme=light|dark|auto` · `?zoom=8` · `?scheme=14` · `?skin=seasons|belchertown|divumwx` · page only: `?embed=1` · widget only: `?view=map|strip|nowcast`, `?page=URL`
 
 ### Visitor settings
 The page's Colours menu, Map brightness slider and Units menu are remembered in the visitor's browser (`localStorage`). Every widget on the same site follows them at once.
@@ -182,11 +209,11 @@ Install the new zip the same way. Your settings are kept, and the questions offe
 weectl extension uninstall weewx-radar
 ```
 
-This removes the service, its files and `[Radar]`. It also removes `weewx_radar_widget` from `[[SeasonsReport]]`, so Seasons shows its own radar again; the guarded block in `radar.inc` stays and does nothing. Three things are left for you:
+This removes the service, its files and `[Radar]`. It also removes the Seasons and Belchertown keys and radar pages from `[[SeasonsReport]]` and `[[Belchertown]]`. Seasons shows its own radar again, and Belchertown's menu loses the Radar link. The guarded blocks in `radar.inc` and `menu.inc` stay and do nothing, and so do the page templates. Three things are left for you:
 
 - `HTML_ROOT/radar/`: delete it if you like.
 - Belchertown's `radar_html`: set it back yourself. Your old one, if any, is in the backup of weewx.conf the uninstaller saves.
-- A Seasons report with a name other than `SeasonsReport`: delete its `weewx_radar_widget`.
+- A Seasons or Belchertown report with another name: delete its `weewx_radar_...` keys and its `[[[[[weewx_radar]]]]]` page.
 
 ## Troubleshooting
 

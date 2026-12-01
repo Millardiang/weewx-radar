@@ -105,13 +105,19 @@ SCHEMES = ('Black and White', 'Rainviewer Original', 'Universal Blue', 'Titan', 
            'Meteored', 'NEXRAD Level III', 'Rainbow @ Selex SI', 'Dark Sky', 'Datameteo Valerio', 'Viper HD',
            'MRMS CREF', '33/40 Max Storm', 'MetService NZ (Dark)', 'Windy')
 
-# What 'weectl extension uninstall' removes from weewx.conf: [Radar], and the
-# key that switches the Seasons hook on (so Seasons shows its own radar
-# again). Belchertown's radar_html is not listed: it may be the owner's own;
-# README says how to put it back.
+# What 'weectl extension uninstall' removes from weewx.conf: [Radar]; the
+# keys that switch the Seasons hook and the Belchertown menu link on (so
+# Seasons shows its own radar again, and the menu loses the link); and the
+# radar pages from the skins' lists of pages. Belchertown's radar_html is
+# not listed: it may be the owner's own; README says how to put it back.
 UNINSTALL_CONFIG = {
     'Radar': dict(DEFAULTS),
-    'StdReport': {'SeasonsReport': {'Extras': {'weewx_radar_widget': ''}}},
+    'StdReport': {
+        'SeasonsReport': {'Extras': {'weewx_radar_widget': '', 'weewx_radar_page': '', 'weewx_radar_link': ''},
+                          'CheetahGenerator': {'ToDate': {'weewx_radar': {'template': ''}}}},
+        'Belchertown': {'Extras': {'weewx_radar_page': '', 'weewx_radar_folder': ''},
+                        'CheetahGenerator': {'ToDate': {'weewx_radar': {'template': ''}}}},
+    },
 }
 
 SEASONS_BEGIN = '## weewx-radar begin'
@@ -175,7 +181,7 @@ def url_from(cfg, report, target):
     """The URL of target (a file in the web folder) as a page of the
     report links to it: relative, so it works wherever the site is served."""
     rel = os.path.relpath(os.path.join(web_dir(cfg), target), html_root(cfg, report))
-    return rel.replace(os.sep, '/')
+    return rel.replace(os.sep, '/') + ('/' if target.endswith('/') else '')
 
 
 def reports_with_skin(cfg, skin):
@@ -218,7 +224,11 @@ SEASONS_BLOCK = '''## weewx-radar begin -- added by the weewx-radar installer. W
 #if 'weewx_radar_widget' in $Extras
 <div id='radar_widget' class="widget">
   <div class="widget_title">
+    #if 'weewx_radar_link' in $Extras
+    <a href="$Extras.weewx_radar_link">Radar</a>
+    #else
     Radar
+    #end if
     <a class="widget_control"
       onclick="toggle_widget('radar')">&diams;</a>
   </div>
@@ -228,7 +238,9 @@ SEASONS_BLOCK = '''## weewx-radar begin -- added by the weewx-radar installer. W
   </div>
 </div>
 #else
+## weewx-radar: the skin's own radar follows
 '''
+SEASONS_OWN = "## weewx-radar: the skin's own radar follows\n"
 
 
 def _header_len(lines):
@@ -246,9 +258,9 @@ def _header_len(lines):
 
 def seasons_hook(text):
     """radar.inc with the weewx-radar block wrapped round the skin's own
-    radar. Already there: returned as it is."""
+    radar. An older block is replaced by this version's."""
     if SEASONS_BEGIN in text:
-        return text
+        text = seasons_unhook(text)
     lines = text.splitlines(True)
     n = _header_len(lines)
     body = ''.join(lines[n:])
@@ -262,7 +274,7 @@ def seasons_unhook(text):
     if SEASONS_BEGIN not in text:
         return text
     head, rest = text.split(SEASONS_BEGIN, 1)
-    body = rest.split('#else\n', 1)[1]
+    body = rest.split(SEASONS_OWN, 1)[1] if SEASONS_OWN in rest else rest.split('#else\n', 1)[1]   # 1.0.0-beta's first block had no marker
     body = body.rsplit(SEASONS_END, 1)[0]
     body = body.rsplit('#end if\n', 1)[0]
     return head + body
@@ -282,6 +294,207 @@ def belchertown_html(url, height):
 
 def is_ours(html):
     return BELCHERTOWN_MARK in str(html or '')
+
+
+# ---------------------------------------------------------------------- the skins' own radar pages
+
+SEASONS_PAGE = 'radar.html'          # in the Seasons report's folder, beside index.html
+PAGE_MARK = '## weewx-radar page'    # first line of the page templates the installer writes
+SKIN_KEYS = ('weewx_radar_widget', 'weewx_radar_page', 'weewx_radar_link', 'weewx_radar_folder')
+
+
+def page_from_web(cfg, report, target):
+    """The URL of target (a file in the report's folder) from the radar's
+    web folder: where the widget's click goes."""
+    rel = os.path.relpath(os.path.join(html_root(cfg, report), target), web_dir(cfg))
+    return rel.replace(os.sep, '/') + ('/' if target.endswith('/') else '')
+
+
+def belchertown_folder(cfg, report):
+    """Belchertown's radar page goes in radar/, or radar-map/ where radar/
+    would be the radar's own web folder."""
+    if os.path.normpath(os.path.join(html_root(cfg, report), 'radar')) == os.path.normpath(web_dir(cfg)):
+        return 'radar-map'
+    return 'radar'
+
+
+def set_page_generator(section, template):
+    """Has the report build the radar page: [[[CheetahGenerator]]]
+    [[[[ToDate]]]] [[[[[weewx_radar]]]]] template = ... in weewx.conf,
+    which WeeWX adds to the skin's own list of pages (skin.conf unchanged)."""
+    gen = section.setdefault('CheetahGenerator', {})
+    todate = gen.setdefault('ToDate', {})
+    todate['weewx_radar'] = {'template': template}
+
+
+def unset_skin_keys(section):
+    """Removes what the Seasons and Belchertown hooks put in a report's section."""
+    ex = section.get('Extras')
+    if ex is not None:
+        for k in SKIN_KEYS:
+            ex.pop(k, None)
+        if not ex:
+            del section['Extras']
+    gen = section.get('CheetahGenerator')
+    if gen is not None and 'ToDate' in gen:
+        gen['ToDate'].pop('weewx_radar', None)
+        if not gen['ToDate']:
+            del gen['ToDate']
+        if not gen:
+            del section['CheetahGenerator']
+
+
+SEASONS_TEMPLATE = PAGE_MARK + """ -- the radar in the Seasons look. Written by the
+## weewx-radar installer, which rewrites it: to change the page, copy it under
+## another name and point [[[CheetahGenerator]]] in weewx.conf at your copy.
+#errorCatcher Echo
+#encoding UTF-8
+<!DOCTYPE html>
+<html lang="$lang">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>$station.location Radar</title>
+    <link rel="icon" type="image/png" href="favicon.ico" />
+    <link rel="stylesheet" type="text/css" href="seasons.css"/>
+    #if $station.station_url
+    <link rel="canonical" href="$station.station_url/$filename" />
+    #end if
+    <script src="seasons.js"></script>
+    <style>
+#radar_page {
+  margin: 10px 0 20px 0;
+}
+#radar_page iframe {
+  display: block;
+  width: 100%;
+  height: calc(100vh - 170px);
+  min-height: 520px;
+  border: 0;
+}
+    </style>
+  </head>
+
+  <body>
+    #include "titlebar.inc"
+
+    <div id="contents">
+      <p><a href="index.html">&#10096; $gettext("Current Conditions")</a></p>
+
+      <div id="radar_page">
+        <iframe src="$Extras.weewx_radar_page" title="Radar"></iframe>
+      </div>
+
+      #include "identifier.inc"
+    </div>
+  </body>
+</html>
+"""
+
+BELCHERTOWN_TEMPLATE = PAGE_MARK + """ -- the radar in the Belchertown look. Written by
+## the weewx-radar installer, which rewrites it: to change the page, copy it to
+## a folder of your own and point [[[CheetahGenerator]]] in weewx.conf at it.
+#errorCatcher Echo
+#encoding UTF-8
+#set global $page = "radar"
+#set global $page_header = "Radar"
+
+    #include "header.html.tmpl"
+
+    <div class="site-inner">
+        <main class="content">
+            <article class="weewx about">
+
+                    #include "page-header.inc"
+
+                    <iframe src="$relative_url/$Extras.weewx_radar_page" title="Radar" style="display:block;width:100%;height:calc(100vh - 230px);min-height:560px;border:0;margin:10px 0 20px 0"></iframe>
+
+            </article>
+        </main>
+    </div>
+
+    #include "footer.html.tmpl"
+"""
+
+MENU_BEGIN = '## weewx-radar begin'
+MENU_END = '## weewx-radar end'
+
+
+def menu_block(folder):
+    """Belchertown's menu link to the radar page; shown only while the
+    report has weewx_radar_page (uninstalling removes it)."""
+    return ("%s -- the radar page in the menu, while weewx-radar is installed\n"
+            "#if 'weewx_radar_page' in $Extras\n"
+            '<li class="menu-item menu-item-radar"><a href="$relative_url/%s/" itemprop="url">'
+            '<span itemprop="name">Radar</span></a></li>\n'
+            "#end if\n%s\n" % (MENU_BEGIN, folder, MENU_END))
+
+
+def menu_without(text):
+    if MENU_BEGIN not in text:
+        return text
+    head, rest = text.split(MENU_BEGIN, 1)
+    tail = rest.split(MENU_END, 1)[1] if MENU_END in rest else ''
+    return head + tail.lstrip('\n')
+
+
+def write_page(path, text, printer):
+    """Writes one of the radar page templates; never over a file of the
+    owner's own (one not starting with PAGE_MARK). True if the file is ours."""
+    try:
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as fh:
+                have = fh.read()
+            if not have.startswith(PAGE_MARK):
+                printer.out("WARNING: %s is not weewx-radar's; left as it is" % path, level=1)
+                return False
+            if have == text:
+                return True
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+        printer.out('Wrote the radar page template %s' % path, level=1)
+        return True
+    except OSError as e:
+        printer.out("WARNING: cannot write %s (%s): the skin's radar page is missing; re-run with sudo" % (path, e),
+                    level=1)
+        return False
+
+
+def apply_belchertown(skin_path, folder, printer):
+    """Belchertown's radar page, and its link in the menu (menu.inc)."""
+    write_page(os.path.join(skin_path, folder, 'index.html.tmpl'), BELCHERTOWN_TEMPLATE, printer)
+    menu = os.path.join(skin_path, 'menu.inc')
+    try:
+        text = ''
+        if os.path.exists(menu):
+            with open(menu, encoding='utf-8') as fh:
+                text = fh.read()
+        new = menu_without(text)
+        if new and not new.endswith('\n'):
+            new += '\n'
+        new += menu_block(folder)
+        if new != text:
+            with open(menu, 'w', encoding='utf-8') as fh:
+                fh.write(new)
+            printer.out("Added Radar to Belchertown's menu (%s)" % menu, level=1)
+    except OSError as e:
+        printer.out('WARNING: cannot write %s (%s): add the Radar link to the menu yourself' % (menu, e), level=1)
+
+
+def remove_belchertown_menu(skin_path, printer):
+    menu = os.path.join(skin_path, 'menu.inc')
+    try:
+        if os.path.exists(menu):
+            with open(menu, encoding='utf-8') as fh:
+                text = fh.read()
+            new = menu_without(text)
+            if new != text:
+                with open(menu, 'w', encoding='utf-8') as fh:
+                    fh.write(new)
+                printer.out("Removed Radar from Belchertown's menu", level=1)
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------------- configuration
@@ -338,12 +551,17 @@ def configure_radar(cfg, printer, ask=console_ask, pillow_available=None, skin_d
         extras = std[rep].get('Extras', {})
         on = 'weewx_radar_widget' in extras
         if yes(ask('Show the radar in the Seasons report [[%s]]? (y/n)' % rep, 'y' if on or fresh else 'n', yn, False)):
-            std[rep].setdefault('Extras', {})['weewx_radar_widget'] = url_from(cfg, rep, 'widget.html?theme=light')
+            # the radar box on the front page, and a radar page in Seasons' own look
+            ex = std[rep].setdefault('Extras', {})
+            ex['weewx_radar_widget'] = url_from(cfg, rep, 'widget.html?theme=light&skin=seasons&page=' +
+                                                page_from_web(cfg, rep, SEASONS_PAGE))
+            ex['weewx_radar_page'] = url_from(cfg, rep, 'index.html?embed=1&skin=seasons&font=' +
+                                              page_from_web(cfg, rep, 'font/OpenSans.woff2'))
+            ex['weewx_radar_link'] = SEASONS_PAGE
+            set_page_generator(std[rep], SEASONS_PAGE + '.tmpl')
             done['seasons'].append(rep)
         elif on:
-            del std[rep]['Extras']['weewx_radar_widget']
-            if not std[rep]['Extras']:
-                del std[rep]['Extras']
+            unset_skin_keys(std[rep])
 
     for rep in reports_with_skin(cfg, 'Belchertown'):
         if skin_dir and not os.path.isdir(skin_dir('Belchertown')):
@@ -359,10 +577,19 @@ def configure_radar(cfg, printer, ask=console_ask, pillow_available=None, skin_d
             ex = std[rep].setdefault('Extras', {})
             if theirs:
                 r['belchertown_radar_html'] = old
-            ex['radar_html'] = belchertown_html(url_from(cfg, rep, 'widget.html'), ex.get('radar_height', 360))
+            # and a radar page of Belchertown's own: header, menu, footer, light and dark
+            folder = belchertown_folder(cfg, rep)
+            ex['radar_html'] = belchertown_html(url_from(cfg, rep, 'widget.html?skin=belchertown&page=' +
+                                                         page_from_web(cfg, rep, folder + '/')),
+                                                ex.get('radar_height', 360))
+            ex['weewx_radar_page'] = url_from(cfg, rep, 'index.html?embed=1&skin=belchertown')
+            ex['weewx_radar_folder'] = folder
+            set_page_generator(std[rep], folder + '/index.html.tmpl')
             done['belchertown'].append(rep)
-        elif is_ours(old):
-            std[rep]['Extras']['radar_html'] = r.pop('belchertown_radar_html', '')
+        else:
+            if is_ours(old):
+                std[rep]['Extras']['radar_html'] = r.pop('belchertown_radar_html', '')
+            unset_skin_keys(std[rep])
 
     if not pillow_available:
         printer.out('WARNING: Pillow (the Python imaging library) is not installed. The radar map will work, '
@@ -387,7 +614,7 @@ def apply_seasons_hook(path, printer):
         backup = path + '.before-weewx-radar'
         if not os.path.exists(backup):
             with open(backup, 'w', encoding='utf-8') as fh:
-                fh.write(text)
+                fh.write(seasons_unhook(text))
         with open(path, 'w', encoding='utf-8') as fh:
             fh.write(new)
         printer.out('Added the radar to %s (the original kept as %s)' % (path, os.path.basename(backup)), level=1)
@@ -435,9 +662,12 @@ def summary(cfg, done, printer):
     if done['page']:
         printer.out('  Radar page:  <your site>/%s/index.html' % cfg['Radar']['web_folder'], level=1)
     for rep in done['seasons']:
-        printer.out('  Seasons [[%s]]: the radar widget replaces the Radar box' % rep, level=1)
+        printer.out('  Seasons [[%s]]: the radar widget in the Radar box; a click opens %s, in the Seasons look'
+                    % (rep, SEASONS_PAGE), level=1)
     for rep in done['belchertown']:
-        printer.out("  Belchertown [[%s]]: the radar widget is the home page's radar (radar_html)" % rep, level=1)
+        printer.out("  Belchertown [[%s]]: the radar widget is the home page's radar; a click opens %s/ in the "
+                    "Belchertown look, also in the menu" % (rep, cfg['StdReport'][rep]['Extras']['weewx_radar_folder']),
+                    level=1)
     if done['widget']:
         folder = cfg['Radar']['web_folder']
         printer.out('  Any other skin: put these two lines in a page where the radar should be\n'
@@ -475,9 +705,16 @@ class RadarInstaller(ExtensionInstaller):
         if getattr(engine, 'dry_run', False):
             printer.out('Dry run: no web files copied, no skin changed', level=1)
             return True
+        std = cfg['StdReport']
         for rep in done['seasons']:
-            skin = str(cfg['StdReport'][rep].get('skin', 'Seasons'))
-            apply_seasons_hook(os.path.join(skin_root, skin, 'radar.inc'), printer)
+            skin = os.path.join(skin_root, str(std[rep].get('skin', 'Seasons')))
+            apply_seasons_hook(os.path.join(skin, 'radar.inc'), printer)
+            write_page(os.path.join(skin, SEASONS_PAGE + '.tmpl'), SEASONS_TEMPLATE, printer)
+        bt = os.path.join(skin_root, 'Belchertown')
+        if done['belchertown']:
+            apply_belchertown(bt, std[done['belchertown'][0]]['Extras']['weewx_radar_folder'], printer)
+        elif reports_with_skin(cfg, 'Belchertown') and os.path.isdir(bt):
+            remove_belchertown_menu(bt, printer)
         mod = load_service_module(os.path.join(engine.root_dict['USER_DIR'], 'weewx_radar.py'))
         copy_web(mod, os.path.join(skin_root, 'Radar', 'web'), web_dir(cfg),
                  mod.web_files_excluded(done['page'], done['widget']), printer)

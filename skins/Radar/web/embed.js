@@ -18,6 +18,10 @@ Options, as attributes of the element:
     data-height="300"     height in px, if the element has none
     data-theme="dark"     light, dark or auto (default: follows the page's
                           <body class="dark|light">, else the visitor's system)
+    data-skin="seasons"   the look of the radar page a click opens: seasons,
+                          belchertown or divumwx (default: a plain look)
+    data-page="radar.html"  open your own page instead (from the radar
+                          folder: e.g. "../radar.html")
     data-lang, data-wind, data-rain, data-zoom   as widget.html's parameters
 */
 (function(){
@@ -28,7 +32,7 @@ Options, as attributes of the element:
     if (el.getAttribute('data-weewx-radar-done')) return;
     el.setAttribute('data-weewx-radar-done', '1');
     var q = [];
-    ['view', 'theme', 'lang', 'wind', 'rain', 'zoom', 'scheme'].forEach(function(k){
+    ['view', 'theme', 'lang', 'wind', 'rain', 'zoom', 'scheme', 'skin', 'page'].forEach(function(k){
       var v = el.getAttribute('data-' + k);
       if (v) q.push(k + '=' + encodeURIComponent(v));
     });

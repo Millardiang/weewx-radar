@@ -10,6 +10,11 @@ the Seasons and Belchertown hooks use it directly). It fills its frame.
   ?view=map      (default) just the map: the last hour and the nowcast played
                  once, then the latest radar; look-only; a click opens the
                  radar page; the credits are in the hover tip
+  ?page=URL      the radar page a click opens (relative to this widget): the
+                 skin's own radar page, which the installer makes for Seasons
+                 and Belchertown; without it, index.html in the skin's look (?skin=)
+  ?skin=         seasons, belchertown, divumwx: the nowcast's fonts and colours,
+                 and the look of the page a click opens
   ?view=strip    the map, live (drag, zoom), with the timeline and credits
   ?view=nowcast  the rain at the station: minutes to rain or until dry, the
                  last and next hour as bars, the nearest rain
@@ -24,22 +29,37 @@ AGPL-3.0-or-later; public server api.librewxr.net, CC BY 4.0.
 <title>Radar</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&family=IBM+Plex+Mono&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&display=swap" rel="stylesheet">
+<script>
+(function(){
+  var skin = new URLSearchParams(location.search).get('skin') || 'plain';
+  if (!/^(plain|seasons|belchertown|divumwx)$/.test(skin)) skin = 'plain';
+  document.documentElement.setAttribute('data-skin', skin);
+  var f = { divumwx: 'Lexend:wght@400;500;600', belchertown: 'Roboto:wght@300;400;500' }[skin];
+  if (f) document.write('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=' + f + '&display=swap">');
+})();
+</script>
 <link rel="stylesheet" href="js/leaflet-1.9.4/leaflet.css">
 <style>
 :root, [data-theme="light"]{
-  --wr-accent:#B45309; --wr-good:#2ecc71; --wr-warn:#e6a23c; --wr-danger:#e74c3c;
+  --wr-accent:#2f6fb0; --wr-good:#2ecc71; --wr-warn:#e6a23c; --wr-danger:#e74c3c;
   --wr-bg:#FFFFFF; --wr-text:#1D2C4E; --wr-muted:#5C6672; --wr-border:#C9CFD8;
   --wr-panel:rgba(255,255,255,.82); --wr-nowcast:#3b6fc0; --wr-past:#7d8aa8;
 }
 [data-theme="dark"]{
-  --wr-accent:#D3A94C;
-  --wr-bg:#111834; --wr-text:#E9E4D4; --wr-muted:#8B93B8; --wr-border:#2A3358;
-  --wr-panel:rgba(17,24,52,.8); --wr-nowcast:#7fb6ff;
+  --wr-accent:#6ea8e6;
+  --wr-bg:#16181d; --wr-text:#e8e9ec; --wr-muted:#9aa0aa; --wr-border:#3a3f48;
+  --wr-panel:rgba(22,24,29,.85); --wr-nowcast:#7fb6ff;
 }
 *{ box-sizing:border-box; }
 html, body{ margin:0; padding:0; height:100%; overflow:hidden; }
-body{ background:transparent; color:var(--wr-text); font-family:Lexend,'Helvetica Neue',Helvetica,Arial,sans-serif; font-size:12px; }
+:root{ --wr-font:system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+[data-skin="seasons"]{ --wr-font:'Open Sans', arial, sans-serif; --wr-accent:#4282b4; --wr-text:#000; --wr-border:#aaa; --wr-bg:#fff; --wr-nowcast:#4282b4; }
+[data-skin="belchertown"]{ --wr-font:Roboto, sans-serif; --wr-accent:#337ab7; --wr-border:#D7D7D7; --wr-text:#333; }
+[data-skin="belchertown"][data-theme="dark"]{ --wr-bg:#222; --wr-text:#fff; --wr-border:#464545; --wr-accent:#4a9ae0; }
+[data-skin="divumwx"]{ --wr-font:Lexend, 'Helvetica Neue', Helvetica, Arial, sans-serif; --wr-accent:#B45309; --wr-bg:#fff; --wr-text:#1D2C4E; }
+[data-skin="divumwx"][data-theme="dark"]{ --wr-accent:#D3A94C; --wr-bg:#111834; --wr-text:#E9E4D4; --wr-border:#2A3358; }
+body{ background:transparent; color:var(--wr-text); font-family:var(--wr-font); font-size:12px; }
 #box{ position:absolute; inset:0; overflow:hidden; background:#626a78; }
 #map{ position:absolute; inset:0; }
 .leaflet-container{ font-family:inherit; }
@@ -134,10 +154,21 @@ body.nowcast #box{ display:none; }
   }
   function tip(){
     // the owner's choice: no credits line on the small card; they are the tip's last line
-    var t = cfg && cfg.page !== false ? T('Open the larger radar map') + '\n' : '';
+    var t = cfg && (cfg.page !== false || Q.get('page')) ? T('Open the larger radar map') + '\n' : '';
     t += T('Drag to pan, scroll or pinch to zoom; the amber pin marks the weather station.').split(';').pop().trim() + '\n';
     var c = document.createElement('div'); c.innerHTML = rm ? rm.credits(false) : '';
     return t + c.textContent;
+  }
+
+  // The page a click opens: the skin's own radar page (?page=, made by the
+  // installer for Seasons and Belchertown), else index.html in the skin's look.
+  function pageUrl(){
+    var p = Q.get('page');
+    if (p && !/^\s*javascript:/i.test(p)) return p;
+    if (cfg.page === false) return '';
+    var q = new URLSearchParams();
+    ['skin', 'lang', 'wind', 'rain', 'theme'].forEach(function(k){ if (Q.get(k)) q.set(k, Q.get(k)); });
+    return 'index.html' + (q.toString() ? '?' + q.toString() : '');
   }
 
   // ---- the map views
@@ -188,8 +219,8 @@ body.nowcast #box{ display:none; }
     rm.interactive(live);
     if (live) window.L.control.zoom({ position: 'topleft' }).addTo(rm.map);
     $('credit').innerHTML = rm.credits(false);
-    if (cfg.page !== false) link.href = 'index.html' + location.search.replace(/([?&])view=[^&]*&?/, '$1').replace(/[?&]$/, '');
-    else link.removeAttribute('href');
+    var to = pageUrl();
+    if (to) link.setAttribute('href', to); else link.removeAttribute('href');
     link.title = tip();
     rm.setWind(true);
     frames();

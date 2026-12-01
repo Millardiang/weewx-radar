@@ -32,6 +32,8 @@ Visitor settings, remembered in the browser (localStorage) and followed by
 every radar page and widget of the site: radarColourScheme,
 radarMapBrightness, radarWindUnit, radarRainUnit. URL parameters win:
 ?lang= ?wind= (mph kmh kt ms bf) ?rain= (mm in) ?theme= (light dark auto).
+The page's and widget's own colours and fonts follow ?skin= (see index.html);
+the map's look is the same in every skin.
 */
 (function(){
   'use strict';
@@ -153,6 +155,7 @@ radarMapBrightness, radarWindUnit, radarRainUnit. URL parameters win:
   function resolveTheme(){
     var q = Q.get('theme');
     if (q === 'dark' || q === 'light') return q;
+    if (document.documentElement.getAttribute('data-skin') === 'seasons') return 'light';     // Seasons has no dark look
     return parentTheme() || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   }
   function watchTheme(cb){
@@ -758,7 +761,7 @@ radarMapBrightness, radarWindUnit, radarRainUnit. URL parameters win:
       '.wr-station svg{filter:drop-shadow(0 1px 2px rgba(0,0,0,.7))}' +
       '.wr-own{pointer-events:none}.wr-own svg{filter:drop-shadow(0 0 1.5px rgba(0,0,0,.95))}' +
       '.wr-own .lbl{position:absolute;left:50%;top:100%;transform:translate(-50%,2px);white-space:nowrap;font-weight:600;' +
-      'font-family:Lexend,"Helvetica Neue",Helvetica,Arial,sans-serif;padding:0 5px;border-radius:6px;background:var(--wr-panel,rgba(10,15,34,.85));' +
+      'font-family:var(--wr-font,"Helvetica Neue",Helvetica,Arial,sans-serif);padding:0 5px;border-radius:6px;background:var(--wr-panel,rgba(10,15,34,.85));' +
       'color:var(--wr-text,#E9E4D4);border:1px solid var(--wr-border,#2A3358)}' +
       '.leaflet-container .wr-sat img.leaflet-tile{image-rendering:auto}';   // smooth enlargement (Leaflet sets Safari to sharp)
     var st = document.createElement('style');
