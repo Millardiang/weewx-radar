@@ -37,6 +37,9 @@ Files written in <HTML_ROOT>/<web_folder>/jsondata/:
   station.json  about once a minute: the station's own wind, in m/s,
                 from LOOP packets, for the arrow through the map's pin
                 (also copied into radar.json as station_now)
+  wind.json     every hour: Open-Meteo's 10 m wind on a 13 x 13 grid
+                round the station (the map's wind colours and streaks), so
+                that visitors' browsers make no Open-Meteo calls of their own
 
 The web files themselves (index.html, widget.html, embed.js, js/, lang/)
 are copied to the web folder by the installer. When the service starts it
@@ -65,6 +68,10 @@ install that couldn't write there, is put right by weewxd itself.
     wind_unit = auto             # mph, kmh, kt, ms, bf; auto: the reports' own (weewx.conf)
     rain_unit = auto             # mm, in; auto: the reports' own
     language = auto              # en, de, fr, ... (lang/strings.json); auto: the visitor's browser
+    wind_model = true            # fetch the map's model wind (Open-Meteo) here, into wind.json
+    wind_model_every = 3600      # seconds between fetches (minimum 900); each costs wind_model_grid^2
+    wind_model_grid = 13         #   of Open-Meteo's 10000 free calls a day: 13 -> 169, ~4000 a day
+    wind_model_km = 900          # the grid reaches this far from the station each way
     places_km = 700              # place names within this distance of the station
     places_rings = 150:0, 350:5000, 700:15000   # up to km : smallest population
     place_names_max = 70         # most names drawn at once on the page (the widget draws 30)
@@ -382,6 +389,49 @@ def places_document(lat, lon, path=PLACES_FILE, now=None, km=PLACES_KM, rings=PL
             "km": km, "credit": PLACES_CREDIT, "places": places_near(lat, lon, km=km, path=path, rings=rings)}
 
 
+# ----------------------------------------------------------------------------- the model's wind
+
+OM_URL = "https://api.open-meteo.com/v1/forecast"
+WIND_MODEL_EVERY_S = 3600     # Open-Meteo suggests hourly; its model updates about that often
+WIND_MODEL_RETRY_S = 900      # after a failure (e.g. HTTP 429)
+WIND_GRID = 13                # points a side: 169 calls a fetch, ~4000 a day (free limit 10000)
+WIND_KM = 900                 # the grid reaches this far from the station each way
+OM_CREDIT = "Open-Meteo (open-meteo.com), CC BY 4.0"
+
+
+def wind_box(lat, lon, km=WIND_KM):
+    """(S, N, W, E) of the grid round the station."""
+    dlat = km / 111.2
+    dlon = km / (111.2 * max(0.2, math.cos(math.radians(lat))))
+    return (max(-85.0, lat - dlat), min(85.0, lat + dlat), lon - dlon, lon + dlon)
+
+
+def wind_document(lat, lon, km=WIND_KM, n=WIND_GRID, timeout=20, fetcher=fetch, now=None):
+    """wind.json: Open-Meteo's 10 m wind on an n x n grid round the station,
+    as [u, v] in m/s (u east, v north), rows south to north, west to east.
+    One request; Open-Meteo counts each point as a call."""
+    S, N, W, E = wind_box(lat, lon, km)
+    lats, lons = [], []
+    for j in range(n):
+        for i in range(n):
+            lats.append("%.3f" % (S + (N - S) * j / (n - 1)))
+            lons.append("%.3f" % (W + (E - W) * i / (n - 1)))
+    url = "%s?latitude=%s&longitude=%s&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=ms" % (
+        OM_URL, ",".join(lats), ",".join(lons))
+    data = json.loads(fetcher(url, timeout))
+    pts = data if isinstance(data, list) else [data]
+    if len(pts) != n * n:
+        raise ValueError("Open-Meteo gave %d points, not %d" % (len(pts), n * n))
+    uv, when = [], None
+    for p in pts:
+        c = p.get("current") or {}
+        sp, d = float(c.get("wind_speed_10m") or 0), math.radians(float(c.get("wind_direction_10m") or 0))
+        uv.append([round(-sp * math.sin(d), 2), round(-sp * math.cos(d), 2)])
+        when = when or c.get("time")
+    return {"generated": int(now if now is not None else time.time()), "model_time": when, "source": OM_CREDIT,
+            "S": round(S, 3), "N": round(N, 3), "W": round(W, 3), "E": round(E, 3), "n": n, "uv": uv}
+
+
 # ----------------------------------------------------------------------------- units
 
 # weewx unit names -> the page's
@@ -608,6 +658,12 @@ class RadarService(StdService):
                            carto_key=str(own.get("carto_key", "") or "").strip(), map_opts=map_opts)
         self._wind = {"at": 0, "gust": None}
         self.station_now = None        # the last station.json, also put in radar.json
+        self.wind_file = os.path.join(jsondata, "wind.json")
+        self.wind_model = to_bool(own.get("wind_model", True))
+        self.wind_every = num("wind_model_every", WIND_MODEL_EVERY_S, 900)
+        self.wind_km = num("wind_model_km", float(WIND_KM), 200.0, 3000.0)
+        self.wind_grid = int(num("wind_model_grid", WIND_GRID, 5, 25))
+        self.wind_next = 0
         if self.station_wind:
             self.bind(weewx.NEW_LOOP_PACKET, self.new_loop_packet)
         self._thread = threading.Thread(target=self._run, name="weewx-radar", daemon=True)
@@ -649,6 +705,7 @@ class RadarService(StdService):
         self._sync_web()
         while not self._stop.is_set():
             self._places()
+            self._model_wind()
             try:
                 doc = dict(self.radar.update())
                 if self.station_now:
@@ -676,6 +733,21 @@ class RadarService(StdService):
                           "check that weewxd's user owns it (chown -R)", len(failed), self.web_dir)
         except Exception as e:
             log.exception("radar: web folder check failed: %s", e)
+
+    def _model_wind(self):
+        """wind.json, every wind_model_every seconds (and at start)."""
+        now = time.time()
+        if not self.wind_model or now < self.wind_next:
+            return
+        try:
+            doc = wind_document(self.radar.lat, self.radar.lon, km=self.wind_km, n=self.wind_grid,
+                                timeout=self.radar.timeout, now=now)
+            write_json(self.wind_file, doc)
+            self.wind_next = now + self.wind_every
+        except Exception as e:
+            self.wind_next = now + WIND_MODEL_RETRY_S
+            log.warning("radar: model wind from Open-Meteo not read (%s); trying again in %d min",
+                        describe_error(e), WIND_MODEL_RETRY_S // 60)
 
     def _places(self):
         """places.json, once a day (and at start)."""

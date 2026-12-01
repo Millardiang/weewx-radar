@@ -33,8 +33,31 @@ few = R.places_near(51.94, -0.987, km=200, rings=R.parse_rings('200:50000'))
 check(few and all(p[3] >= 50000 for p in few), 'stricter rings: only the larger towns (%d)' % len(few))
 
 # ---- the service: radar.json carries the page's settings; station.json from LOOP
+# ---- the model's wind: one Open-Meteo request for the grid round the station
+asked = []
+def om(url, timeout):
+    asked.append(url)
+    from urllib.parse import urlparse, parse_qs
+    q = parse_qs(urlparse(url).query)
+    return json.dumps([{'current': {'time': '2026-12-01T22:45', 'wind_speed_10m': 10.0, 'wind_direction_10m': 270}}
+                       for _ in q['latitude'][0].split(',')]).encode()
+wd = R.wind_document(51.94, -0.987, fetcher=om, now=1000)
+n = len(asked[0].split('latitude=')[1].split('&')[0].split(','))
+check(len(asked) == 1 and n == 169 and 'wind_speed_unit=ms' in asked[0] and wd['n'] == 13 and len(wd['uv']) == 169,
+      'wind.json: one request, 13 x 13 = 169 points (%d)' % n)
+check(wd['uv'][0] == [10.0, -0.0] or wd['uv'][0] == [10.0, 0.0], 'a west wind (from 270) blows east: u = +10, v = 0: %s' % wd['uv'][0])
+check(wd['S'] < 51.94 - 8 and wd['N'] > 51.94 + 8 and wd['W'] < -0.987 - 13 and wd['model_time'] == '2026-12-01T22:45',
+      'the grid reaches ~900 km each way: %s' % [wd['S'], wd['N'], wd['W'], wd['E']])
+try:
+    R.wind_document(51.94, -0.987, fetcher=lambda u, t: b'[]'); bad = False
+except ValueError:
+    bad = True
+check(bad, 'a short answer is an error, not a wrong grid')
+
 class Fake:
     def __call__(self, url, timeout):
+        if 'open-meteo' in url:
+            return om(url, timeout)
         if url.endswith('weather-maps.json'):
             return json.dumps({'radar': {'past': [{'time': 1000, 'path': '/p'}], 'nowcast': []}}).encode()
         import io
@@ -57,6 +80,8 @@ orig = R.Radar.__init__
 def init(self, *a, **k):
     k['fetcher'] = Fake(); orig(self, *a, **k)
 R.Radar.__init__ = init
+orig_wd = R.wind_document
+R.wind_document = lambda *a, **k: orig_wd(*a, **dict(k, fetcher=om))
 s = R.RadarService(eng, cfg)
 web = os.path.join(root, 'public_html', 'radar')
 out = os.path.join(web, 'jsondata', 'radar.json')
@@ -75,6 +100,11 @@ check(os.path.isfile(os.path.join(web, 'widget.html')) and os.path.isfile(os.pat
       and not os.path.exists(os.path.join(web, 'index.html')) and open(os.path.join(web, 'VERSION')).read().strip() == R.VERSION,
       'web folder copied at start (page = false: no index.html), VERSION stamped')
 check(os.path.isfile(os.path.join(web, 'jsondata', 'places.json')), 'places.json written')
+for _ in range(50):
+    if os.path.exists(os.path.join(web, 'jsondata', 'wind.json')): break
+    time.sleep(0.1)
+check(json.load(open(os.path.join(web, 'jsondata', 'wind.json')))['n'] == 13 and s.wind_next > time.time() + 3000,
+      'wind.json written at start, the next fetch in an hour')
 
 import weewx
 fn = bound.get(weewx.NEW_LOOP_PACKET)

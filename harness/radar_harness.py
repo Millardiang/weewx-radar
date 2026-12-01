@@ -84,12 +84,15 @@ def osm(route):
     route.fulfill(body=png(im), content_type='image/png')
 
 
+OM_STATUS = {'code': 200}
+
+
 def om(route):
     seen['om'] += 1
-    q = parse_qs(urlparse(route.request.url).query); lats = q['latitude'][0].split(','); lons = q['longitude'][0].split(',')
-    out = [{'latitude': float(a), 'longitude': float(b), 'current': {'wind_speed_10m': max(0, round(2 + (float(a) - 47.0) * 2.2, 1)),
-            'wind_direction_10m': 225 + (float(b) + 1) * 10}} for a, b in zip(lats, lons)]
-    route.fulfill(body=json.dumps(out), content_type='application/json', headers=CORS)
+    if OM_STATUS['code'] != 200:
+        route.fulfill(status=OM_STATUS['code'], body='{"error":true,"reason":"Too many requests"}', content_type='application/json', headers=CORS)
+        return
+    route.fulfill(body=json.dumps(om_points(route.request.url)), content_type='application/json', headers=CORS)
 
 
 def alerts(route):
@@ -151,8 +154,17 @@ HOSTS = {
 }
 
 
+def om_points(url):
+    q = parse_qs(urlparse(url).query); lats = q['latitude'][0].split(','); lons = q['longitude'][0].split(',')
+    return [{'latitude': float(a), 'longitude': float(b), 'current': {'wind_speed_10m': max(0, round(2 + (float(a) - 47.0) * 2.2, 1)),
+             'wind_direction_10m': 225 + (float(b) + 1) * 10}} for a, b in zip(lats, lons)]
+
+
 def build_site(site):
     shutil.copytree(os.path.join(ROOT, 'skins', 'Radar', 'web'), os.path.join(site, 'radar'))
+    # the model's wind as the service fetches it: one grid round the station (the browsers then ask Open-Meteo nothing)
+    R.write_json(os.path.join(site, 'radar', 'jsondata', 'wind.json'),
+                 R.wind_document(LAT, LON, fetcher=lambda u, t: json.dumps(om_points(u)).encode()))
     write_radar(site)
     R.write_json(os.path.join(site, 'radar', 'jsondata', 'places.json'), R.places_document(LAT, LON))
     R.write_json(os.path.join(site, 'radar', 'jsondata', 'station.json'),
@@ -218,6 +230,7 @@ def main():
         check('Lexend' not in pg.evaluate("getComputedStyle(document.body).fontFamily") and pg.evaluate("document.body.className") == 'light',
               'page: the generic page, plain (system font), light with the system')
         check(pg.evaluate("document.querySelector('[data-layer=radar]').className") == 'wr-btn wr-btn-on', "page: the generic page's own buttons")
+        check(seen['om'] == 0, "page: the model's wind from the station's wind.json, no Open-Meteo calls from the browser (%d)" % seen['om'])
         pg.screenshot(path=os.path.join(a.out, '01-page-osm.png'))
         pg.select_option('.wr-opts select >> nth=1', 'kmh'); pg.wait_for_timeout(400)
         check('km/h' in pg.inner_text('.wr-own .lbl') and 'km/h' in pg.inner_text('.wr-key >> nth=1'), 'page: Units menu switches the wind to km/h')
@@ -226,6 +239,23 @@ def main():
         pg.click('[data-layer="satellite"]'); pg.click('[data-layer="cells"]'); pg.wait_for_timeout(2500)
         check(seen['sat'] > 0 and any('cells=' in u for *_, u in seen['radar']), 'page: satellite and storm cells requested')
         pg.close()
+
+        # no wind.json (an older service): the browser asks Open-Meteo; a 429 is shown and waited out
+        wj = os.path.join(site, 'radar', 'jsondata', 'wind.json'); os.rename(wj, wj + '.bak')
+        seen['om'] = 0
+        pg = page('radar/index.html'); pg.wait_for_timeout(5000)
+        check(seen['om'] == 1 and 'Model at the station' in pg.inner_text('.wr-key >> nth=1'), 'no wind.json: one direct Open-Meteo request')
+        pg.close()
+        OM_STATUS['code'] = 429; seen['om'] = 0
+        c = br.new_context(viewport={'width': 1400, 'height': 900}); pg = c.new_page(); setup(pg)
+        pg.goto(url + 'radar/index.html'); pg.wait_for_timeout(5000)
+        wk = ' '.join(pg.inner_text('.wr-key >> nth=1').split())
+        check(seen['om'] == 1 and 'HTTP 429' in wk, 'Open-Meteo 429: the key says so: %r' % wk)
+        pg.reload(); pg.wait_for_timeout(5000)
+        wk = ' '.join(pg.inner_text('.wr-key >> nth=1').split())
+        check(seen['om'] == 1 and 'HTTP 429, 30 min' in wk, 'after a 429 the browser waits 30 min, no new requests: %r' % wk)
+        c.close()
+        OM_STATUS['code'] = 200; os.rename(wj + '.bak', wj); seen['om'] = 0
 
         # station wind: stale station.json -> a dash in the key, no arrow; a fresh copy in radar.json -> used
         sj = os.path.join(site, 'radar', 'jsondata', 'station.json')

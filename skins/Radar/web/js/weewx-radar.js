@@ -248,7 +248,7 @@ the Belchertown page, or index.html); the map's look is the same in every skin.
   var OM_URL = 'https://api.open-meteo.com/v1/forecast';
   var MAP_GROUND = '#626a78';
   var LABEL_FILTER = 'brightness(2) contrast(1.3)';   // CARTO's labels (no places.json): lifted to white
-  var GRID_N = 9, WIND_REFRESH_MS = 15 * 60 * 1000, SPEED = 0.1;   // streaks: px per frame per m/s (0.35 was "too fast")
+  var WIND_REFRESH_MS = 15 * 60 * 1000, SPEED = 0.1;   // streaks: px per frame per m/s (0.35 was "too fast")
   var SAT_NATIVE_ZOOM = 5;   // NOAA GMGSI's 0.072 degree grid: fetched at its own size, enlarged smoothly
   // The page's map and the widget's smaller one differ only in these.
   var PROFILES = {
@@ -643,48 +643,77 @@ the Belchertown page, or index.html); the map's look is the same in every skin.
     if (w.ctx) w.ctx.clearRect(0, 0, w.canvas.width, w.canvas.height);
   };
   RM.visible = function(){ return !document.hidden && this.el.offsetWidth > 0; };
+  // The model's wind (Open-Meteo), from jsondata/wind.json: the station
+  // fetches one grid round itself every hour ([Radar] wind_model), so the
+  // visitors' browsers make no Open-Meteo calls of their own. Only without
+  // a recent wind.json (an older service, or before its first fetch) does
+  // the browser ask Open-Meteo for the view itself; after an HTTP 429 (the
+  // free limit: each grid point counts as a call) it waits 30 minutes.
+  var WIND_FILE_MAX_AGE = 3 * 3600, OM_WAIT_MS = 30 * 60 * 1000;
+  function uvOf(speed, deg){ var d = deg * Math.PI / 180; return [-speed * Math.sin(d), -speed * Math.cos(d)]; }   // u east, v north
   RM.loadWind = function(){
-    var self = this, w = this.wind, map = this.map;
+    var self = this, w = this.wind;
     if (!this.on.wind) return;
-    var b = map.getBounds();
-    if (w.grid && Date.now() - w.at < WIND_REFRESH_MS && w.box && w.box.contains(b)) { this.windDraw(); return; }
+    if (w.grid && Date.now() - w.at < WIND_REFRESH_MS && (w.fromFile || (w.box && w.box.contains(this.map.getBounds())))) { this.windDraw(); return; }
     if (w.busy || !this.visible()) return;
-    var box = b.pad(this.P.windPad), S = box.getSouth(), N = box.getNorth(), W = box.getWest(), E = box.getEast(), lats = [], lons = [];
-    for (var j = 0; j < GRID_N; j++) for (var i = 0; i < GRID_N; i++) {
-      lats.push((S + (N - S) * j / (GRID_N - 1)).toFixed(3));
-      lons.push((W + (E - W) * i / (GRID_N - 1)).toFixed(3));
-    }
     w.busy = true;
-    fetch(OM_URL + '?latitude=' + lats.join(',') + '&longitude=' + lons.join(',') +
-          '&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=ms', { cache: 'no-store' })
-      .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function(j){
-        var arr = Array.isArray(j) ? j : [j];
-        if (arr.length !== GRID_N * GRID_N) throw new Error('expected ' + GRID_N * GRID_N + ' points, got ' + arr.length);
-        // u east, v north: the direction is where the wind comes from
-        w.grid = arr.map(function(p){
-          var c = p.current || {}, s = +c.wind_speed_10m || 0, d = (+c.wind_direction_10m || 0) * Math.PI / 180;
-          return [-s * Math.sin(d), -s * Math.cos(d)];
-        });
-        w.box = box; w.at = Date.now(); w.S = S; w.N = N; w.W = W; w.E = E; w.failed = false;
+    jsonData('wind.json')
+      .then(function(d){
+        if (!d || !d.uv || d.uv.length !== d.n * d.n || Date.now() / 1000 - d.generated > WIND_FILE_MAX_AGE)
+          throw new Error('wind.json ' + (d && d.generated ? Math.round((Date.now() / 1000 - d.generated) / 60) + ' min old' : 'unreadable'));
+        w.grid = d.uv; w.n = d.n; w.S = d.S; w.N = d.N; w.W = d.W; w.E = d.E; w.box = null;
+        w.at = Date.now(); w.fromFile = true; w.failed = false;
         self.windDraw();
         if (self.hooks.onWind) self.hooks.onWind();
       })
       .catch(function(e){
-        // 429: Open-Meteo's free limit (each of the 81 points counts as a call) -- shown in the key
-        console.warn('weewx-radar: Open-Meteo wind --', e.message); w.failed = e.message; if (self.hooks.onWind) self.hooks.onWind();
+        if (e.status !== 404) console.warn('weewx-radar: ' + e.message + '; asking Open-Meteo directly');
+        w.fromFile = false;
+        return self.loadWindDirect();
       })
       .then(function(){ w.busy = false; });
+  };
+  RM.loadWindDirect = function(){
+    var self = this, w = this.wind, b = this.map.getBounds(), N9 = 9;
+    var wait = parseInt(stored('radarOpenMeteoWait'), 10);
+    if (wait > Date.now()) {
+      w.failed = 'HTTP 429, ' + Math.ceil((wait - Date.now()) / 60000) + ' min';
+      if (self.hooks.onWind) self.hooks.onWind();
+      return Promise.resolve();
+    }
+    var box = b.pad(this.P.windPad), S = box.getSouth(), N = box.getNorth(), W = box.getWest(), E = box.getEast(), lats = [], lons = [];
+    for (var j = 0; j < N9; j++) for (var i = 0; i < N9; i++) {
+      lats.push((S + (N - S) * j / (N9 - 1)).toFixed(3));
+      lons.push((W + (E - W) * i / (N9 - 1)).toFixed(3));
+    }
+    return fetch(OM_URL + '?latitude=' + lats.join(',') + '&longitude=' + lons.join(',') +
+                 '&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=ms', { cache: 'no-store' })
+      .then(function(r){
+        if (r.status === 429) store('radarOpenMeteoWait', String(Date.now() + OM_WAIT_MS));
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function(j){
+        var arr = Array.isArray(j) ? j : [j];
+        if (arr.length !== N9 * N9) throw new Error('expected ' + N9 * N9 + ' points, got ' + arr.length);
+        w.grid = arr.map(function(p){ var c = p.current || {}; return uvOf(+c.wind_speed_10m || 0, +c.wind_direction_10m || 0); });
+        w.n = N9; w.box = box; w.at = Date.now(); w.S = S; w.N = N; w.W = W; w.E = E; w.failed = false;
+        self.windDraw();
+        if (self.hooks.onWind) self.hooks.onWind();
+      })
+      .catch(function(e){
+        console.warn('weewx-radar: Open-Meteo wind --', e.message); w.failed = e.message; if (self.hooks.onWind) self.hooks.onWind();
+      });
   };
   RM.refreshWind = function(){ this.wind.at = 0; this.loadWind(); };
   // the grid's (u, v) at a lat/lon, bilinear
   RM.uvAt = function(la, lo){
-    var w = this.wind;
+    var w = this.wind, n = w.n || 9;
     if (!w.grid) return null;
-    var fx = (lo - w.W) / (w.E - w.W) * (GRID_N - 1), fy = (la - w.S) / (w.N - w.S) * (GRID_N - 1);
-    if (!(fx >= 0 && fy >= 0 && fx <= GRID_N - 1 && fy <= GRID_N - 1)) return null;
-    var x0 = Math.min(GRID_N - 2, Math.floor(fx)), y0 = Math.min(GRID_N - 2, Math.floor(fy)), ax = fx - x0, ay = fy - y0;
-    function g(x, y){ return w.grid[y * GRID_N + x]; }
+    var fx = (lo - w.W) / (w.E - w.W) * (n - 1), fy = (la - w.S) / (w.N - w.S) * (n - 1);
+    if (!(fx >= 0 && fy >= 0 && fx <= n - 1 && fy <= n - 1)) return null;
+    var x0 = Math.min(n - 2, Math.floor(fx)), y0 = Math.min(n - 2, Math.floor(fy)), ax = fx - x0, ay = fy - y0;
+    function g(x, y){ return w.grid[y * n + x]; }
     var a = g(x0, y0), b = g(x0 + 1, y0), c = g(x0, y0 + 1), d = g(x0 + 1, y0 + 1);
     return [a[0] * (1 - ax) * (1 - ay) + b[0] * ax * (1 - ay) + c[0] * (1 - ax) * ay + d[0] * ax * ay,
             a[1] * (1 - ax) * (1 - ay) + b[1] * ax * (1 - ay) + c[1] * (1 - ax) * ay + d[1] * ax * ay];

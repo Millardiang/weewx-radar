@@ -60,7 +60,7 @@ If you used DivumWX-3's own radar (`[DivumWXRadar]`), the first install takes ov
 | Place names | `bin/user/weewx_radar_places.tsv.gz` (GeoNames towns of 2000+ people) |
 | Web files, master copy | `skins/Radar/web/` |
 | Web files, served | `HTML_ROOT/radar/`: `index.html`, `widget.html`, `embed.js`, `js/`, `lang/`, `VERSION` |
-| Written by the service | `HTML_ROOT/radar/jsondata/`: `radar.json` (every 5 min), `places.json` (daily), `station.json` (every minute) |
+| Written by the service | `HTML_ROOT/radar/jsondata/`: `radar.json` (every 5 min), `places.json` (daily), `station.json` (every minute), `wind.json` (hourly) |
 
 The installer copies the web files and **carries on past any file it can't write**, then lists those with the fix. The copies get the install time, so WeeWX's FTP upload sends them; it skips files older than its last run. When weewxd starts, the service checks `radar/VERSION` and copies the files again if the version differs or a key file is missing (`sync_web`). So an update, or an install that couldn't write there, is put right by weewxd itself.
 
@@ -155,6 +155,10 @@ The page's Colours menu, Map brightness slider and Units menu are remembered in 
 | `wind_unit` | auto | mph, kmh, kt, ms, bf; auto: your reports' own units |
 | `rain_unit` | auto | mm, in; auto: your reports' own units |
 | `language` | auto | en, de, fr, … (32 languages); auto: the visitor's browser |
+| `wind_model` | true | fetch the map's wind (Open-Meteo) here, into `wind.json`, so visitors' browsers make no Open-Meteo calls |
+| `wind_model_every` | 3600 | seconds between fetches (minimum 900) |
+| `wind_model_grid` | 13 | grid points a side. Each fetch costs grid × grid of Open-Meteo's free calls: 13 → 169 an hour, about 4,000 a day (the free limit is 10,000 a day, 5,000 an hour) |
+| `wind_model_km` | 900 | the grid reaches this far from the station each way |
 | `places_km` | 700 | place names within this distance |
 | `places_rings` | 150:0, 350:5000, 700:15000 | up to km : smallest population (all towns near, larger ones farther out) |
 | `place_names_max` | 70 | most names drawn at once on the page (the widget draws 30) |
@@ -174,7 +178,7 @@ These choices come from many rounds on a live site, so please keep them:
 - **White coastlines and borders** above the radar (Natural Earth 1:10m). UK map units are drawn dashed.
 - **Place names in Arial, weight 400, white with a thin dark outline**, about as dense as Windy's. CARTO's own labels are blurry and too bold.
 - **Each layer in its own colours, with a key that has the values written on it.** The radar key uses LibreWXR's own colour table with mm/h or in/h; the wind key is in the visitor's units.
-- **Wind as on Windy, on by default.** Windy's speed colours are a wash under the radar, with white streaks at 0.1 px per frame per m/s. The key shows the model's wind at the station beside the station's own.
+- **Wind as on Windy, on by default.** Windy's speed colours are a wash under the radar, with white streaks at 0.1 px per frame per m/s. The key shows the model's wind at the station beside the station's own. The model's wind is fetched by your station once an hour (`wind.json`), not by every visitor.
 - **Warnings coloured by their own level** (yellow, amber/orange, red, MeteoAlarm's awareness level), else by CAP severity.
 - **The widget's map view is just the map**: no timeline, no credits bar. The credits are the hover tip's last line. The strip view and the pages show the full credits.
 - **Everything around the map belongs to the skin**: fonts, colours, buttons, header and menu are Seasons', Belchertown's, or a plain look on the generic page.
@@ -226,7 +230,11 @@ This removes the service, its files and `[Radar]`. It also removes the Seasons a
   - the copy in `radar.json` (`station_now`).
   
   Check that weewxd is running with `[Radar] station_wind = true`. If your site is uploaded by FTP or rsync, check that `radar/jsondata/` is uploaded. The browser's console names the sources it found and their age.
-- **The wind key says "Wind unavailable (Open-Meteo)".** The map's wind colours and streaks come from Open-Meteo, fetched by each visitor's browser. The reason follows in the key, for example `HTTP 429`: Open-Meteo's free limit, where each of the map's 81 grid points counts as one call. It recovers by itself; your station's own wind still shows at the pin.
+- **The wind key says "Wind unavailable (Open-Meteo)".** There is no recent `radar/jsondata/wind.json`, which the service fetches from Open-Meteo once an hour, and the browser's own fallback request failed. The reason follows in the key:
+  - `HTTP 429` is Open-Meteo's free limit; after one, the browser waits 30 minutes before asking again.
+  - Check that weewxd is running with `[Radar] wind_model = true`, that its log shows no "model wind ... not read", and that `jsondata/` is uploaded.
+  
+  Your station's own wind still shows at the pin.
 
 ## Development
 
