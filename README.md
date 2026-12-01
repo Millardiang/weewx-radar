@@ -220,6 +220,13 @@ This removes the service, its files and `[Radar]`. It also removes the Seasons a
 - **The nowcast says "Pillow (PIL) is not installed".** Install Pillow in the Python that runs weewxd.
 - **The installer listed files it could not write.** Usually they belong to another user from an earlier `sudo` install. Re-run with sudo, or `sudo chown -R` the folder. Or leave it: weewxd copies them at start if its user can write there.
 - **CARTO tiles are refused.** Check the key, and that its allowed hosts include your site.
+- **No wind arrow at the pin, and the wind key says "station —".** None of the three sources of your station's wind is under 45 minutes old:
+  - `radar/jsondata/station.json`, written by weewxd every minute from LOOP packets;
+  - the Seasons or Belchertown radar page, which carries WeeWX's current wind from when the report built it;
+  - the copy in `radar.json` (`station_now`).
+  
+  Check that weewxd is running with `[Radar] station_wind = true`. If your site is uploaded by FTP or rsync, check that `radar/jsondata/` is uploaded. The browser's console names the sources it found and their age.
+- **The wind key says "Wind unavailable (Open-Meteo)".** The map's wind colours and streaks come from Open-Meteo, fetched by each visitor's browser. The reason follows in the key, for example `HTTP 429`: Open-Meteo's free limit, where each of the map's 81 grid points counts as one call. It recovers by itself; your station's own wind still shows at the pin.
 
 ## Development
 

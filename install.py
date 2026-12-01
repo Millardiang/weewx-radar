@@ -392,7 +392,11 @@ SEASONS_TEMPLATE = PAGE_MARK + """ -- the radar page of the Seasons skin. Writte
         <div class="widget_title">Radar</div>
         <div class="widget_contents">
           <div data-weewx-radar-page data-button-tag="a" data-button-class="button"
-               data-button-on-class="button_selected" data-theme-fixed="light"></div>
+               data-button-on-class="button_selected" data-theme-fixed="light"
+               #if $current.windSpeed.has_data
+               data-station-wind="$current.windSpeed.meter_per_second.raw,$current.windGust.meter_per_second.raw,$current.windDir.raw,$current.dateTime.raw"
+               #end if
+               ></div>
         </div>
       </div>
 
@@ -435,7 +439,11 @@ BELCHERTOWN_TEMPLATE = PAGE_MARK + """ -- the radar page of the Belchertown skin
 
                     #include "page-header.inc"
 
-                    <div data-weewx-radar-page data-button-class="btn" data-button-on-class="btn btn-primary"></div>
+                    <div data-weewx-radar-page data-button-class="btn" data-button-on-class="btn btn-primary"
+                         #if $current.windSpeed.has_data
+                         data-station-wind="$current.windSpeed.meter_per_second.raw,$current.windGust.meter_per_second.raw,$current.windDir.raw,$current.dateTime.raw"
+                         #end if
+                         ></div>
 
             </article>
         </main>

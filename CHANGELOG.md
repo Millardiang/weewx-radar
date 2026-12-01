@@ -66,6 +66,17 @@ First release of weewx-radar. It is the LibreWXR radar from DivumWX-3 (3.0.0β),
 - **The skins' pages are no longer frames around a page of the radar's own.** The radar is built directly in the skin's page by the new `js/radar-page.js` with `css/radar-page.css` (layout only), so it takes the skin's fonts, colours and buttons. Both pages are built by the skin's own report through `[[[CheetahGenerator]]]` in weewx.conf, with `skin.conf` unchanged. Uninstalling, or answering n, removes them. Templates of the owner's own are never overwritten.
 - **No DivumWX look anywhere:** its fonts (Lexend, IBM Plex Mono), colours, pill buttons, uppercase amber labels and navy wind label are gone, and `?skin=divumwx` is no more. The generic page and widget have a plain look of their own, light or dark. The map keeps its Windy-like look in every skin.
 
+### Wind
+- The map's wind has two kinds of source, both named in the key:
+  - the model's wind: Open-Meteo, the colours and streaks;
+  - the station's own wind: the arrow at the pin.
+- **The station's own wind now has three sources, and the freshest is used:**
+  - `station.json` (LOOP packets, every minute);
+  - WeeWX's `$current` wind, put on the Seasons and Belchertown radar pages by their reports (`data-station-wind`);
+  - a copy in `radar.json` (`station_now`).
+- With none under 45 minutes old, the key shows "station —" instead of leaving it out, and the browser console names the sources and their age. Before, a stale or missing `station.json` made the station's wind vanish without a word.
+- When Open-Meteo can't be reached, the key gives the reason (e.g. `HTTP 429`, its free limit).
+
 ### Tests and tools
 - `tests/test_service.py`, `test_places.py`: ported.
 - `tests/test_service_extras.py`, `test_install.py`: new.

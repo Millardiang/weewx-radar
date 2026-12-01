@@ -83,6 +83,7 @@ ev = lambda **p: types.SimpleNamespace(packet=dict(usUnits=weewx.METRIC, dateTim
 fn(ev(windSpeed=36.0, windGust=54.0, windDir=225))       # km/h
 st = json.load(open(os.path.join(web, 'jsondata', 'station.json')))
 check(st['speed'] == 10.0 and st['gust'] == 15.0 and st['dir'] == 225 and st['units'] == 'm/s', 'station.json in m/s: %s' % st)
+check(s.station_now == st, 'the same wind kept for radar.json (station_now)')
 fn(ev(windSpeed=10.0, windGust=72.0, windDir=200))        # within wind_interval: remembered, not written
 fn(ev(windSpeed=7.2, windGust=None, windDir=None))
 check(json.load(open(os.path.join(web, 'jsondata', 'station.json')))['speed'] == 10.0, 'not written again within wind_interval')

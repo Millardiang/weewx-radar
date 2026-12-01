@@ -314,7 +314,7 @@ the Belchertown page, or index.html); the map's look is the same in every skin.
     this.radarFrames = []; this.satFrames = []; this.radarLayers = []; this.satLayers = [];
     this.nowIdx = -1; this.idx = -1; this.timer = null; this.mapsKey = ''; this.host = server;
     this.wind = { grid: null, box: null, at: 0, busy: false, fill: null, canvas: null, ctx: null, raf: 0 };
-    this.own = null; this.ownData = null; this.coverage = null; this.alertsLayer = null;
+    this.own = null; this.ownData = null; this.pageWind = null; this.coverage = null; this.alertsLayer = null;
     this.scheme = this.schemeFromSettings();
 
     this.setBase();
@@ -351,7 +351,9 @@ the Belchertown page, or index.html); the map's look is the same in every skin.
   RM.cartoKey = function(){ return typeof this.cfg.carto_key === 'string' ? this.cfg.carto_key.trim() : ''; };
   RM.setConfig = function(cfg){
     var rebase = cfg.carto_key !== this.cfg.carto_key || cfg.map_brightness !== this.cfg.map_brightness;
+    var windNews = JSON.stringify(cfg.station_now || null) !== JSON.stringify(this.cfg.station_now || null);
     this.cfg = cfg;
+    if (windNews) this.readOwn();
     if (rebase) { this.baseKind = ''; this.setBase(); }
   };
 
@@ -581,20 +583,48 @@ the Belchertown page, or index.html); the map's look is the same in every skin.
       '<span class="lbl" style="font-size:' + (P.own >= 64 ? 11 : 9) + 'px">' + esc(label) + '</span>' });
   };
   RM.refreshOwn = function(){ if (this.own && this.ownData) this.own.setIcon(this.ownIcon(this.ownData)); if (this.hooks.onWind) this.hooks.onWind(); };
+  // The station's own wind, from the freshest of three sources:
+  //   station.json  written by the service from LOOP packets, every minute
+  //   the page      the skin's report puts WeeWX's $current wind on the radar
+  //                 page when it builds it (Seasons, Belchertown: data-station-wind)
+  //   radar.json    the service's copy, every poll (station_now)
+  // Older than OWN_MAX_AGE: none (the key then says so).
+  var OWN_MAX_AGE = 45 * 60;
+  function ownFrom(j, src){
+    if (!j) return null;
+    var sp = parseFloat(j.speed), dir = parseFloat(j.dir), g = parseFloat(j.gust);
+    var t = parseFloat(j.dateTime || j.generated);
+    if (!isFinite(sp) || !isFinite(t)) return null;
+    return { speed: sp, dir: isFinite(dir) ? dir : null, gust: isFinite(g) ? g : sp, time: t, src: src };
+  }
+  RM.setPageWind = function(text){
+    // "speed,gust,dir,time" in m/s, degrees and Unix seconds, from the skin's report
+    var p = String(text || '').split(',');
+    this.pageWind = p.length === 4 ? ownFrom({ speed: p[0], gust: p[1], dir: p[2], dateTime: p[3] }, 'report') : null;
+  };
   RM.readOwn = function(){
     var self = this;
     if (this.cfg.station_wind === false) return;
+    var found = [this.pageWind, ownFrom(this.cfg.station_now, 'radar.json')];
     jsonData('station.json')
-      .then(function(j){
-        var sp = parseFloat(j.speed), dir = parseFloat(j.dir), g = parseFloat(j.gust);
-        if (!isFinite(sp)) return;
-        if (j.generated && Date.now() / 1000 - j.generated > 30 * 60) return;      // stale: weewxd not running
-        self.ownData = { speed: sp, dir: isFinite(dir) ? dir : null, gust: isFinite(g) ? g : sp };
-        if (!self.own) self.own = window.L.marker([self.lat, self.lon], { icon: self.ownIcon(self.ownData), interactive: false, keyboard: false, zIndexOffset: 900 }).addTo(self.map);
-        else self.own.setIcon(self.ownIcon(self.ownData));
+      .then(function(j){ found.push(ownFrom(j, 'station.json')); },
+            function(e){ if (e.status !== 404) console.warn('weewx-radar: station.json --', e.message); })
+      .then(function(){
+        var now = Date.now() / 1000, best = null;
+        found.forEach(function(w){ if (w && now - w.time < OWN_MAX_AGE && (!best || w.time > best.time)) best = w; });
+        self.ownData = best;
+        if (!best) {
+          if (self.own) { self.map.removeLayer(self.own); self.own = null; }
+          var ages = found.filter(Boolean).map(function(w){ return w.src + ' ' + Math.round((now - w.time) / 60) + ' min old'; });
+          console.warn('weewx-radar: no recent station wind' + (ages.length ? ' (' + ages.join(', ') + ')' : ' (no station.json yet)') +
+                       ': is weewxd running, and are jsondata/ files uploaded?');
+        } else if (!self.own) {
+          self.own = window.L.marker([self.lat, self.lon], { icon: self.ownIcon(best), interactive: false, keyboard: false, zIndexOffset: 900 }).addTo(self.map);
+        } else {
+          self.own.setIcon(self.ownIcon(best));
+        }
         if (self.hooks.onWind) self.hooks.onWind();
-      })
-      .catch(function(e){ if (e.status !== 404) console.warn('weewx-radar: station.json --', e.message); });
+      });
   };
 
   // ---- wind from Open-Meteo: a wash of Windy's colours under the radar, white streaks over it
@@ -640,7 +670,10 @@ the Belchertown page, or index.html); the map's look is the same in every skin.
         self.windDraw();
         if (self.hooks.onWind) self.hooks.onWind();
       })
-      .catch(function(e){ console.warn('weewx-radar: Open-Meteo wind --', e.message); w.failed = true; if (self.hooks.onWind) self.hooks.onWind(); })
+      .catch(function(e){
+        // 429: Open-Meteo's free limit (each of the 81 points counts as a call) -- shown in the key
+        console.warn('weewx-radar: Open-Meteo wind --', e.message); w.failed = e.message; if (self.hooks.onWind) self.hooks.onWind();
+      })
       .then(function(){ w.busy = false; });
   };
   RM.refreshWind = function(){ this.wind.at = 0; this.loadWind(); };

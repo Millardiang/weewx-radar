@@ -227,6 +227,31 @@ def main():
         check(seen['sat'] > 0 and any('cells=' in u for *_, u in seen['radar']), 'page: satellite and storm cells requested')
         pg.close()
 
+        # station wind: stale station.json -> a dash in the key, no arrow; a fresh copy in radar.json -> used
+        sj = os.path.join(site, 'radar', 'jsondata', 'station.json')
+        R.write_json(sj, {'generated': now - 3 * 3600, 'dateTime': now - 3 * 3600, 'units': 'm/s', 'speed': 4.2, 'gust': 7.9, 'dir': 240})
+        pg = page('radar/index.html'); pg.wait_for_timeout(6000)
+        wk = pg.inner_text('.wr-key >> nth=1')
+        check(pg.locator('.wr-own').count() == 0 and 'station \u2014' in wk, 'stale station.json: no arrow, the key says station \u2014: %r' % wk.replace('\n', ' '))
+        pg.close()
+        write_radar(site, station_now={'generated': now - 60, 'dateTime': now - 60, 'units': 'm/s', 'speed': 6.0, 'gust': 9.0, 'dir': 200})
+        pg = page('radar/index.html'); pg.wait_for_timeout(6000)
+        check(pg.locator('.wr-own .lbl').count() == 1 and '13 mph' in pg.inner_text('.wr-own .lbl'),
+              "radar.json's station_now used when station.json is stale: %r" % (pg.inner_text('.wr-own .lbl') if pg.locator('.wr-own .lbl').count() else None))
+        pg.close()
+        # the skin report's own wind (data-station-wind), when the files have none
+        os.remove(sj); write_radar(site)
+        open(os.path.join(site, 'skinpage.html'), 'w').write('''<!DOCTYPE html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="radar/js/leaflet-1.9.4/leaflet.css"><link rel="stylesheet" href="radar/css/radar-page.css"></head><body>
+<div data-weewx-radar-page data-station-wind="3.1,5.5,90,%d"></div>
+<script src="radar/js/leaflet-1.9.4/leaflet.js"></script><script src="radar/js/weewx-radar.js"></script><script src="radar/js/radar-page.js"></script>
+</body></html>''' % (now - 300))
+        pg = page('skinpage.html'); pg.wait_for_timeout(6000)
+        check(pg.locator('.wr-own .lbl').count() == 1 and '7 mph' in pg.inner_text('.wr-own .lbl') and 'station 7 mph' in pg.inner_text('.wr-key >> nth=1'),
+              "no station.json: the skin report's wind used")
+        pg.close()
+        R.write_json(sj, {'generated': now, 'dateTime': now, 'units': 'm/s', 'speed': 4.2, 'gust': 7.9, 'dir': 240})
+
         # 2. with a CARTO key: CARTO's dark map, our own place names, German
         write_radar(site, carto_key='cb1_test', language='de', units={'wind': 'kmh', 'rain': 'mm'})
         pg = page('radar/index.html', locale='de-DE')

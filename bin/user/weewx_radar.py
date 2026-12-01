@@ -36,6 +36,7 @@ Files written in <HTML_ROOT>/<web_folder>/jsondata/:
                 tools/build_places.py), drawn as the maps' place names
   station.json  about once a minute: the station's own wind, in m/s,
                 from LOOP packets, for the arrow through the map's pin
+                (also copied into radar.json as station_now)
 
 The web files themselves (index.html, widget.html, embed.js, js/, lang/)
 are copied to the web folder by the installer. When the service starts it
@@ -606,6 +607,7 @@ class RadarService(StdService):
                            colour_scheme=num("colour_scheme", 2, 0, 255),
                            carto_key=str(own.get("carto_key", "") or "").strip(), map_opts=map_opts)
         self._wind = {"at": 0, "gust": None}
+        self.station_now = None        # the last station.json, also put in radar.json
         if self.station_wind:
             self.bind(weewx.NEW_LOOP_PACKET, self.new_loop_packet)
         self._thread = threading.Thread(target=self._run, name="weewx-radar", daemon=True)
@@ -636,6 +638,7 @@ class RadarService(StdService):
                    "speed": round(speed, 2), "gust": round(max(w["gust"] or speed, speed), 2),
                    "dir": round(float(d)) if d is not None else None}
             w["at"], w["gust"] = now, None
+            self.station_now = doc
             write_json(self.station_file, doc)
         except Exception as e:        # never take WeeWX down
             if not self._wind.get("warned"):
@@ -647,7 +650,10 @@ class RadarService(StdService):
         while not self._stop.is_set():
             self._places()
             try:
-                write_json(self.json_file, self.radar.update())
+                doc = dict(self.radar.update())
+                if self.station_now:
+                    doc["station_now"] = self.station_now      # a second way to the station's wind
+                write_json(self.json_file, doc)
             except Exception as e:  # never take WeeWX down
                 log.exception("radar: update failed: %s", e)
             self._stop.wait(self.poll_interval)

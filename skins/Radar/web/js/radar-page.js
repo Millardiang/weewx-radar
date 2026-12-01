@@ -28,6 +28,9 @@ Attributes of the element:
                         (the radar sets data-theme on the element to the one in use)
   data-height           px, or fill (default): down to the bottom of the window
   data-own              true on weewx-radar's own page: the radar sets its language
+  data-station-wind     "speed,gust,dir,time" (m/s, degrees, Unix seconds): the
+                        station's wind from the skin's report, used when
+                        jsondata/station.json is missing or older
 */
 (function(){
   'use strict';
@@ -125,14 +128,20 @@ Attributes of the element:
       radarKey.style.display = rm && rm.on.radar ? 'block' : 'none';
       if (rm && rm.on.radar) radarKey.innerHTML = R.radarKeyHtml(rm.scheme);
     }
+    // the wind key: the model's wind at the station beside the station's own (or a dash: none recent)
     function setWindKey(){
       if (!rm) return;
       windKey.style.display = rm.on.wind ? 'block' : 'none';
       if (!rm.on.wind) return;
-      if (rm.wind.failed && !rm.wind.grid) { windKey.textContent = T('Wind unavailable (Open-Meteo)'); return; }
-      var model = rm.modelHere();
-      windKey.innerHTML = R.windKeyHtml(model === null ? '' : '<div style="margin-top:3px">' + esc(T('Model at the station')) + ' ' + R.windText(model) +
-        (rm.ownData ? ' · ' + esc(T('station')) + ' ' + R.windText(rm.ownData.speed) : '') + '</div>');
+      var model = rm.modelHere(), parts = [];
+      if (model !== null) parts.push(esc(T('Model at the station')) + ' ' + R.windText(model));
+      if (rm.cfg.station_wind !== false)
+        parts.push(esc(T('station')) + ' ' + (rm.ownData ? R.windText(rm.ownData.speed) : '\u2014'));
+      var line = parts.length ? '<div style="margin-top:3px">' + parts.join(' \u00B7 ') + '</div>' : '';
+      if (rm.wind.failed && !rm.wind.grid)
+        windKey.innerHTML = esc(T('Wind unavailable (Open-Meteo)')) + ' \u00B7 ' + esc(rm.wind.failed) + line;
+      else
+        windKey.innerHTML = R.windKeyHtml(line);
     }
     function credits(){ if (rm) footer.querySelector('.wr-credits').innerHTML = rm.credits(true); }
     function onAlertHere(here){
@@ -175,6 +184,8 @@ Attributes of the element:
         onBase: function(b){ bright.value = String(b); credits(); }
       });
       R.watchTheme(function(t){ if (rm) rm.setTheme(t); }, root, root.getAttribute('data-theme-fixed'));
+      // the station's wind as the skin's report saw it (a second source beside station.json)
+      if (root.getAttribute('data-station-wind')) { rm.setPageWind(root.getAttribute('data-station-wind')); rm.readOwn(); }
       rm.on.alerts = true;
       scheme.value = String(rm.scheme); windU.value = R.windUnit(); rainU.value = R.rainUnit();
       setButtons(); setRadarKey(); setWindKey(); credits();
