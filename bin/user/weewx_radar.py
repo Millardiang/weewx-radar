@@ -79,6 +79,7 @@ install that couldn't write there, is put right by weewxd itself.
 Test without WeeWX:
     python3 weewx_radar.py --lat 51.94 --lon -0.987 [--server URL]   # prints radar.json
     python3 weewx_radar.py --lat 51.94 --lon -0.987 --places          # summary of places.json
+    python3 weewx_radar.py --lat 51.94 --lon -0.987 --wind            # test the model-wind fetch (Open-Meteo)
 """
 import gzip
 import io
@@ -316,14 +317,37 @@ class Radar:
             return self._doc([], None, None, now, error=why)
 
 
-def describe_error(e):
+def describe_error(e, who="LibreWXR"):
+    """A failure in a few words: "<who> answered HTTP 429: Daily API request
+    limit exceeded..." (the server's own reason, from its JSON reply), a
+    network reason, or the exception's text."""
     if isinstance(e, ImportError):
         return "Pillow (PIL) is not installed: pip install Pillow"
     code = getattr(e, "code", None)
     if code:
-        return "LibreWXR answered HTTP %s" % code
+        why = ""
+        try:
+            body = e.read().decode("utf-8", "replace")
+            try:
+                why = str(json.loads(body).get("reason") or "")
+            except ValueError:
+                why = body.strip()[:160]
+        except Exception:
+            pass
+        return "%s answered HTTP %s%s" % (who, code, ": " + why if why else "")
     reason = getattr(e, "reason", None)
     return str(reason if reason is not None else e)
+
+
+def retry_after(why):
+    """Seconds to wait after a failed Open-Meteo fetch: its daily limit
+    lasts the day, its hourly limit the hour; anything else a quarter hour."""
+    w = why.lower()
+    if "daily" in w:
+        return 3 * 3600
+    if "hourly" in w:
+        return 3600
+    return WIND_MODEL_RETRY_S
 
 
 # ----------------------------------------------------------------------------- place names
@@ -664,6 +688,7 @@ class RadarService(StdService):
         self.wind_km = num("wind_model_km", float(WIND_KM), 200.0, 3000.0)
         self.wind_grid = int(num("wind_model_grid", WIND_GRID, 5, 25))
         self.wind_next = 0
+        self.wind_status = None        # the last fetch: in radar.json, shown in the map's wind key
         if self.station_wind:
             self.bind(weewx.NEW_LOOP_PACKET, self.new_loop_packet)
         self._thread = threading.Thread(target=self._run, name="weewx-radar", daemon=True)
@@ -710,6 +735,10 @@ class RadarService(StdService):
                 doc = dict(self.radar.update())
                 if self.station_now:
                     doc["station_now"] = self.station_now      # a second way to the station's wind
+                if self.wind_model:
+                    # the station fetches the model's wind: browsers wait for wind.json, never ask
+                    # Open-Meteo themselves (they would share, and use up, the station's allowance)
+                    doc["wind_model"] = self.wind_status or {"ok": None}
                 write_json(self.json_file, doc)
             except Exception as e:  # never take WeeWX down
                 log.exception("radar: update failed: %s", e)
@@ -744,10 +773,13 @@ class RadarService(StdService):
                                 timeout=self.radar.timeout, now=now)
             write_json(self.wind_file, doc)
             self.wind_next = now + self.wind_every
+            self.wind_status = {"ok": True, "at": int(now), "next": int(self.wind_next)}
         except Exception as e:
-            self.wind_next = now + WIND_MODEL_RETRY_S
+            why = describe_error(e, "Open-Meteo")
+            self.wind_next = now + retry_after(why)
+            self.wind_status = {"ok": False, "error": why, "at": int(now), "next": int(self.wind_next)}
             log.warning("radar: model wind from Open-Meteo not read (%s); trying again in %d min",
-                        describe_error(e), WIND_MODEL_RETRY_S // 60)
+                        why, (self.wind_next - now) // 60)
 
     def _places(self):
         """places.json, once a day (and at start)."""
@@ -772,8 +804,19 @@ def main(argv=None):
     p.add_argument("--server", default=DEFAULT_SERVER)
     p.add_argument("--rain-dbz", type=float, default=15)
     p.add_argument("--places", action="store_true", help="print a summary of places.json instead")
+    p.add_argument("--wind", action="store_true", help="fetch the model wind from Open-Meteo, as the service does")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
+    if args.wind:
+        try:
+            d = wind_document(args.lat, args.lon)
+            sp = [math.hypot(u, v) for u, v in d["uv"]]
+            print("Open-Meteo answered: %d points, model time %s, wind %.1f to %.1f m/s"
+                  % (len(sp), d["model_time"], min(sp), max(sp)))
+        except Exception as e:
+            print("Open-Meteo did not answer: %s" % describe_error(e, "Open-Meteo"))
+            raise SystemExit(1)
+        return
     if args.places:
         d = places_document(args.lat, args.lon)
         print(len(d["places"]), "places;", ", ".join(x[0] for x in d["places"][:12]))

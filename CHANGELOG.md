@@ -81,7 +81,11 @@ First release of weewx-radar. It is the LibreWXR radar from DivumWX-3 (3.0.0β),
   - New settings: `[Radar] wind_model`, `wind_model_every`, `wind_model_grid`, `wind_model_km`.
   - A failed fetch is retried after 15 minutes.
 - Without a recent `wind.json` (before the first fetch, or an older service), the browser still asks Open-Meteo for its view. After an HTTP 429 it waits 30 minutes, remembered across reloads, instead of asking again on every load.
-- When the model's wind is unavailable, the key gives the reason (e.g. `HTTP 429`).
+- **While the station fetches the wind, browsers never ask Open-Meteo themselves.** Open-Meteo counts its allowance per internet address, so a browser on the same connection as the station was using up the station's share. `radar.json` now carries the station's fetch status (`wind_model`), and the pages wait for `wind.json`.
+- When the model's wind is unavailable, the key gives Open-Meteo's own reason (e.g. `station: Open-Meteo answered HTTP 429: Daily API request limit exceeded…`) and the time of the station's next try. When that try works, open pages pick the wind up within a minute.
+- After a refusal the station waits as long as the limit lasts: 3 hours for the daily limit, 1 hour for the hourly, otherwise 15 minutes.
+- `weewx_radar.py --wind` tests the fetch from the station and prints Open-Meteo's answer or its reason.
+- Fixed: every HTTP error was reported as "LibreWXR answered…", including Open-Meteo's.
 
 ### Tests and tools
 - `tests/test_service.py`, `test_places.py`: ported.

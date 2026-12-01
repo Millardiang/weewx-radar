@@ -257,6 +257,26 @@ def main():
         c.close()
         OM_STATUS['code'] = 200; os.rename(wj + '.bak', wj); seen['om'] = 0
 
+        # the station fetches the wind (radar.json says so) but was refused: the key gives its reason,
+        # and the browser asks Open-Meteo nothing; when the station's next fetch works, the map catches up
+        os.rename(wj, wj + '.bak'); seen['om'] = 0
+        write_radar(site, wind_model={'ok': False, 'error': 'Open-Meteo answered HTTP 429: Daily API request limit exceeded. Please try again tomorrow.',
+                                      'at': now, 'next': now + 10800})
+        pg = page('radar/index.html'); pg.wait_for_timeout(5000)
+        wk = ' '.join(pg.inner_text('.wr-key >> nth=1').split())
+        check(seen['om'] == 0 and 'station: Open-Meteo answered HTTP 429: Daily API request limit exceeded' in wk,
+              "station refused: its reason in the key, no browser calls: %r" % wk)
+        os.rename(wj + '.bak', wj)
+        write_radar(site, wind_model={'ok': True, 'at': now, 'next': now + 3600})
+        pg.evaluate("WeewxRadar.jsonData('radar.json')")   # the page's own minute poll, done now:
+        pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        pg.wait_for_timeout(500)
+        pg.close()
+        pg = page('radar/index.html'); pg.wait_for_timeout(5000)
+        check(seen['om'] == 0 and 'Model at the station' in pg.inner_text('.wr-key >> nth=1'), 'the station fetched: wind from wind.json')
+        pg.close()
+        write_radar(site)
+
         # station wind: stale station.json -> a dash in the key, no arrow; a fresh copy in radar.json -> used
         sj = os.path.join(site, 'radar', 'jsondata', 'station.json')
         R.write_json(sj, {'generated': now - 3 * 3600, 'dateTime': now - 3 * 3600, 'units': 'm/s', 'speed': 4.2, 'gust': 7.9, 'dir': 240})

@@ -314,6 +314,7 @@ the Belchertown page, or index.html); the map's look is the same in every skin.
     this.radarFrames = []; this.satFrames = []; this.radarLayers = []; this.satLayers = [];
     this.nowIdx = -1; this.idx = -1; this.timer = null; this.mapsKey = ''; this.host = server;
     this.wind = { grid: null, box: null, at: 0, busy: false, fill: null, canvas: null, ctx: null, raf: 0 };
+    this.windStatus = JSON.stringify(cfg.wind_model || null);
     this.own = null; this.ownData = null; this.pageWind = null; this.coverage = null; this.alertsLayer = null;
     this.scheme = this.schemeFromSettings();
 
@@ -354,6 +355,11 @@ the Belchertown page, or index.html); the map's look is the same in every skin.
     var windNews = JSON.stringify(cfg.station_now || null) !== JSON.stringify(this.cfg.station_now || null);
     this.cfg = cfg;
     if (windNews) this.readOwn();
+    // the station's model-wind fetch changed (e.g. it worked after a refusal): read wind.json again
+    if (JSON.stringify(cfg.wind_model || null) !== this.windStatus) {
+      this.windStatus = JSON.stringify(cfg.wind_model || null);
+      if (this.wind.failed && this.on.wind) this.refreshWind();
+    }
     if (rebase) { this.baseKind = ''; this.setBase(); }
   };
 
@@ -667,8 +673,21 @@ the Belchertown page, or index.html); the map's look is the same in every skin.
         if (self.hooks.onWind) self.hooks.onWind();
       })
       .catch(function(e){
-        if (e.status !== 404) console.warn('weewx-radar: ' + e.message + '; asking Open-Meteo directly');
         w.fromFile = false;
+        // The station fetches the model's wind ([Radar] wind_model, shown in radar.json):
+        // wait for its wind.json, never ask Open-Meteo here -- this browser often shares
+        // the station's internet address, and so its Open-Meteo allowance.
+        var st = self.cfg.wind_model;
+        if (st) {
+          w.failed = st.ok === false
+            ? T('station') + ': ' + st.error + (st.next ? ' \u00B7 ' + hhmm(st.next) : '')
+            : st.ok ? 'jsondata/wind.json ' + (e.status === 404 ? 'HTTP 404' : e.message)
+                    : T('Loading…');
+          console.warn('weewx-radar: model wind -- ' + w.failed);
+          if (self.hooks.onWind) self.hooks.onWind();
+          return;
+        }
+        if (e.status !== 404) console.warn('weewx-radar: ' + e.message + '; asking Open-Meteo directly');
         return self.loadWindDirect();
       })
       .then(function(){ w.busy = false; });
@@ -689,9 +708,13 @@ the Belchertown page, or index.html); the map's look is the same in every skin.
     return fetch(OM_URL + '?latitude=' + lats.join(',') + '&longitude=' + lons.join(',') +
                  '&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=ms', { cache: 'no-store' })
       .then(function(r){
-        if (r.status === 429) store('radarOpenMeteoWait', String(Date.now() + OM_WAIT_MS));
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
+        if (r.ok) return r.json();
+        // Open-Meteo's own reason, e.g. "Daily API request limit exceeded..."
+        return r.json().catch(function(){ return {}; }).then(function(j){
+          var why = 'HTTP ' + r.status + (j && j.reason ? ': ' + j.reason : '');
+          if (r.status === 429) store('radarOpenMeteoWait', String(Date.now() + (/daily/i.test(why) ? 3 * 3600 * 1000 : OM_WAIT_MS)));
+          throw new Error(why);
+        });
       })
       .then(function(j){
         var arr = Array.isArray(j) ? j : [j];

@@ -230,11 +230,18 @@ This removes the service, its files and `[Radar]`. It also removes the Seasons a
   - the copy in `radar.json` (`station_now`).
   
   Check that weewxd is running with `[Radar] station_wind = true`. If your site is uploaded by FTP or rsync, check that `radar/jsondata/` is uploaded. The browser's console names the sources it found and their age.
-- **The wind key says "Wind unavailable (Open-Meteo)".** There is no recent `radar/jsondata/wind.json`, which the service fetches from Open-Meteo once an hour, and the browser's own fallback request failed. The reason follows in the key:
-  - `HTTP 429` is Open-Meteo's free limit; after one, the browser waits 30 minutes before asking again.
-  - Check that weewxd is running with `[Radar] wind_model = true`, that its log shows no "model wind ... not read", and that `jsondata/` is uploaded.
-  
-  Your station's own wind still shows at the pin.
+- **The wind key says "Wind unavailable (Open-Meteo)".** The map's wind colours and streaks come from `radar/jsondata/wind.json`, which your station fetches from Open-Meteo once an hour. The key says why there is none:
+  - `station: Open-Meteo answered HTTP 429: Daily API request limit exceeded…`: Open-Meteo refused the station's fetch. Its free allowance (10,000 calls a day, 5,000 an hour, 600 a minute) is counted per internet address. So everything on the same connection shares it: your station, and your own browser if it ever asked Open-Meteo itself (before 1.0.0β fetched the wind on the station, every page load took 81 calls). The station tries again after the limit has passed: 3 hours after a daily refusal, 1 hour after an hourly one, 15 minutes after anything else. Then the map catches up by itself, within a minute.
+  - `jsondata/wind.json HTTP 404`: the station fetched the wind, but the file is not on the web server. Check that `radar/jsondata/` is uploaded.
+  - With an older service (no `wind_model` in `radar.json`), the browser asks Open-Meteo itself. After a refusal it waits 30 minutes, or 3 hours for the daily limit.
+
+  To test the fetch on the station itself, run (the path is your `bin/user`, e.g. `/etc/weewx/bin/user` for a package install):
+
+  ```sh
+  python3 ~/weewx-data/bin/user/weewx_radar.py --lat 51.94 --lon -0.987 --wind
+  ```
+
+  It prints `Open-Meteo answered: 169 points…`, or Open-Meteo's reason for refusing. weewxd's log has the same reason, on a line starting `radar: model wind from Open-Meteo not read`. Your station's own wind still shows at the pin either way.
 
 ## Development
 
