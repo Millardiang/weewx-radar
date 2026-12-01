@@ -1,19 +1,17 @@
 <!DOCTYPE html>
 <!--
 ##############################################################################################
-# index.html version 1.0.0-beta -- weewx-radar: the radar page
+# index.html version 1.0.0-beta -- weewx-radar: the generic radar page
 #  Copyright (C) 2026 Ian Millard, Sean Balfour
 #  GPLv3
 ##############################################################################################
-The full radar map of weewx-radar (github.com/Millardiang/weewx-radar),
-standalone or in an iframe of any skin: LibreWXR's radar (last 2 hours and
-the 60-minute nowcast), satellite, motion arrows, storm cells, lightning,
-warnings (CAP alerts), radar coverage, and wind from Open-Meteo, on a
-Windy-like map. Radar: LibreWXR (github.com/JoshuaKimsey/LibreWXR) by Joshua
-Kimsey, AGPL-3.0-or-later; public server api.librewxr.net, CC BY 4.0. All
-sources are credited under the map (js/weewx-radar.js).
-URL parameters: ?lang= ?wind= ?rain= ?theme= ?zoom= ?scheme= ?embed=1 (no title line, see-through)
-?skin=seasons|belchertown|divumwx (that skin's look; default: a plain look) ?font= (Seasons' Open Sans)
+The radar page for a skin that has none of its own (the installer makes
+Seasons and Belchertown pages of their own instead): a plain page, light or
+dark with the visitor's system. The page itself is js/radar-page.js.
+Radar: LibreWXR (github.com/JoshuaKimsey/LibreWXR) by Joshua Kimsey,
+AGPL-3.0-or-later; public server api.librewxr.net, CC BY 4.0. All sources
+are credited under the map.
+URL parameters: ?lang= ?wind= ?rain= ?theme= ?zoom= ?scheme=
 -->
 <html lang="en">
 <head>
@@ -21,368 +19,39 @@ URL parameters: ?lang= ?wind= ?rain= ?theme= ?zoom= ?scheme= ?embed=1 (no title 
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Radar</title>
 <link rel="stylesheet" href="js/leaflet-1.9.4/leaflet.css">
-<script>
-/* The page takes the look of the skin it is opened from: ?skin=seasons,
-   belchertown or divumwx; otherwise a plain look of its own. Set before the
-   page is drawn, so it never flashes another skin's colours. */
-(function(){
-  var q = new URLSearchParams(location.search), skin = q.get('skin') || 'plain';
-  if (!/^(plain|seasons|belchertown|divumwx)$/.test(skin)) skin = 'plain';
-  var root = document.documentElement;
-  root.setAttribute('data-skin', skin);
-  if (q.get('embed') === '1') root.classList.add('embed');
-  var fonts = { divumwx: 'https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&display=swap',
-                belchertown: 'https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap' };
-  if (fonts[skin]) document.write('<link rel="stylesheet" href="' + fonts[skin] + '">');
-  // Seasons' own Open Sans, from the Seasons report (?font=, set by the installer)
-  var font = q.get('font');
-  if (font && /^[\w.\/-]+\.woff2?$/.test(font))
-    document.write('<style>@font-face{font-family:"Open Sans";src:url("' + font + '") format("woff2")}</style>');
-})();
-</script>
+<link rel="stylesheet" href="css/radar-page.css">
 <style>
-/* ---- the skins' looks: fonts, colours, corners ---- */
-:root{
-  --wr-good:#4caf50; --wr-danger:#e0503c; --wr-amber:#e69a10; --wr-nowcast:#3b6fc0;
-  --wr-font:system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; --wr-weight:400;
-  --wr-radius:10px; --wr-ctl-radius:6px; --wr-tab-radius:6px; --wr-shadow:0 1px 3px rgba(0,0,0,.15);
-  --wr-bg:#ffffff; --wr-text:#222831; --wr-muted:#646b75; --wr-tint:#f3f4f6; --wr-border:#d0d4da;
-  --wr-accent:#2f6fb0; --wr-on-accent:#fff; --wr-panel:rgba(255,255,255,.9); --wr-size:14px;
-}
-/* native controls (menus, slider) dark too */
-[data-theme="dark"]{ color-scheme:dark; }
-[data-theme="dark"]{
-  --wr-bg:#16181d; --wr-text:#e8e9ec; --wr-muted:#9aa0aa; --wr-tint:#22262e; --wr-border:#3a3f48;
-  --wr-accent:#6ea8e6; --wr-on-accent:#0e1116; --wr-panel:rgba(22,24,29,.88); --wr-nowcast:#7fb6ff;
-  --wr-shadow:0 1px 3px rgba(0,0,0,.5);
-}
-/* Seasons (WeeWX's own skin): Open Sans, black on white, #4282b4, grey borders, square corners, underlined choices */
-[data-skin="seasons"]{
-  --wr-font:'Open Sans', arial, sans-serif; --wr-radius:0; --wr-ctl-radius:0; --wr-tab-radius:0; --wr-shadow:none;
-  --wr-bg:#ffffff; --wr-text:#000000; --wr-muted:#666666; --wr-tint:#ffffff; --wr-border:#aaaaaa;
-  --wr-accent:#4282b4; --wr-on-accent:#fff; --wr-panel:rgba(255,255,255,.9); --wr-nowcast:#4282b4; --wr-size:13px;
-}
-/* Belchertown: Roboto 300, #337ab7 links, thin #D7D7D7 lines (dark: #222 and #464545), 10 px corners */
-[data-skin="belchertown"]{
-  --wr-font:Roboto, sans-serif; --wr-weight:300; --wr-radius:10px; --wr-ctl-radius:4px; --wr-tab-radius:4px; --wr-shadow:none;
-  --wr-bg:#ffffff; --wr-text:#333333; --wr-muted:#777777; --wr-tint:#ffffff; --wr-border:#D7D7D7;
-  --wr-accent:#337ab7; --wr-on-accent:#fff; --wr-panel:rgba(255,255,255,.9); --wr-size:15px;
-}
-[data-skin="belchertown"][data-theme="dark"]{
-  --wr-bg:#222222; --wr-text:#ffffff; --wr-muted:#aaaaaa; --wr-tint:#2b2b2b; --wr-border:#464545;
-  --wr-accent:#4a9ae0; --wr-panel:rgba(34,34,34,.88); --wr-nowcast:#7fb6ff;
-}
-/* DivumWX-3: the look the radar was first made in */
-[data-skin="divumwx"]{
-  --wr-font:'Lexend', 'Helvetica Neue', Helvetica, Arial, sans-serif; --wr-radius:14px; --wr-ctl-radius:8px; --wr-tab-radius:999px;
-  --wr-shadow:0 1px 2px rgba(0,0,0,0.12), 0 8px 20px -8px rgba(0,0,0,0.25);
-  --wr-bg:#EFECE2; --wr-text:#1D2C4E; --wr-muted:#5C6672; --wr-tint:#F4F1E9; --wr-border:#C9CFD8;
-  --wr-accent:#B45309; --wr-on-accent:#fff; --wr-panel:rgba(255,255,255,.88); --wr-size:13.5px;
-  --wr-good:#5BBB8A; --wr-danger:#E36B57; --wr-amber:#D97706;
-}
-[data-skin="divumwx"][data-theme="dark"]{
-  --wr-accent:#D3A94C; --wr-shadow:0 1px 2px rgba(0,0,0,0.3), 0 8px 24px -8px rgba(0,0,0,0.5);
-  --wr-bg:#0A0F22; --wr-text:#E9E4D4; --wr-muted:#8B93B8; --wr-tint:#161F3C; --wr-border:#2A3358;
-  --wr-panel:rgba(10,15,34,.85); --wr-nowcast:#7fb6ff;
-}
-*{ box-sizing:border-box; }
-html, body{ margin:0; padding:0; }
-body{
-  background:var(--wr-bg); color:var(--wr-text);
-  font-family:var(--wr-font); font-weight:var(--wr-weight); font-size:var(--wr-size); line-height:1.5;
-}
-/* inside a skin's own page: the skin's page shows through, and the skin's header is the title */
-.embed body{ background:transparent; }
-.embed .wr-page{ padding:0; max-width:none; }
-.wr-page{ padding:12px 14px 14px; max-width:1350px; margin:0 auto; }
-.wr-title{ display:flex; align-items:baseline; gap:10px; margin:0 0 8px; font-size:17px; font-weight:600; }
-.wr-title span{ font-size:12px; font-weight:400; color:var(--wr-muted); }
-.embed .wr-title{ display:none; }
-.wr-title b{ font-weight:600; }
-.wr-bar{ display:flex; align-items:center; justify-content:space-between; gap:8px 14px; flex-wrap:wrap; margin-bottom:8px; }
-.wr-tabs{ display:flex; gap:6px; flex-wrap:wrap; }
-.wr-tab{
-  font-family:inherit; font-size:12px; font-weight:600; padding:5px 12px; border-radius:var(--wr-tab-radius);
-  border:1px solid var(--wr-border); background:var(--wr-tint); color:var(--wr-muted); cursor:pointer;
-}
-.wr-tab:hover:not([aria-pressed="true"]){ border-color:var(--wr-accent); color:var(--wr-accent); }
-.wr-tab[aria-pressed="true"]{ background:var(--wr-accent); border-color:var(--wr-accent); color:var(--wr-on-accent); }
-/* Seasons' choices are words, the chosen one underlined, as its day/week/month/year buttons */
-[data-skin="seasons"] .wr-tab{ border:0; border-bottom:3px solid transparent; background:transparent; color:var(--wr-accent); font-weight:400; padding:2px 8px; }
-[data-skin="seasons"] .wr-tab[aria-pressed="true"]{ background:transparent; color:var(--wr-text); border-bottom-color:var(--wr-accent); }
-[data-skin="seasons"] .wr-tab:hover:not([aria-pressed="true"]){ color:var(--wr-text); }
-[data-skin="belchertown"] .wr-tab{ font-weight:400; }
-.wr-tab:disabled{ opacity:.45; cursor:default; }
-.wr-opts{ display:flex; align-items:center; gap:8px 14px; flex-wrap:wrap; }
-.wr-scheme{ display:flex; align-items:center; gap:6px; font-size:12px; color:var(--wr-muted); }
-.wr-scheme select{
-  font-family:inherit; font-size:12px; padding:3px 6px; border-radius:var(--wr-ctl-radius);
-  border:1px solid var(--wr-border); background:var(--wr-tint); color:var(--wr-text);
-}
-.wr-stage{
-  position:relative; width:100%; height:750px;   /* see fitStage() */
-  background:var(--wr-tint); border-radius:var(--wr-radius); overflow:hidden; box-shadow:var(--wr-shadow);
-}
-#wrMap{ position:absolute; inset:0; background:#626a78; }
-.leaflet-container{ font-family:inherit; }
-.wr-status{
-  position:absolute; right:12px; top:12px; z-index:1000;
-  display:flex; align-items:center; gap:6px; padding:3px 9px; border-radius:999px;
-  background:rgba(0,0,0,.55); color:#fff; font-size:11px; white-space:nowrap; pointer-events:none;
-}
-.wr-status-dot{ width:7px; height:7px; border-radius:50%; background:#999; flex-shrink:0; }
-.wr-status-dot.live{ background:var(--wr-good); }
-.wr-status-dot.error{ background:var(--wr-danger); }
-.wr-timeline{
-  position:absolute; left:12px; right:12px; bottom:12px; z-index:1000;
-  display:flex; align-items:center; gap:10px; padding:8px 12px; border-radius:12px;
-  background:var(--wr-panel); border:1px solid var(--wr-border);
-}
-.wr-play{
-  flex:0 0 auto; width:34px; height:34px; border-radius:50%;
-  border:1px solid var(--wr-border); background:var(--wr-tint); color:var(--wr-text);
-  cursor:pointer; display:flex; align-items:center; justify-content:center;
-}
-.wr-steps{ flex:1 1 auto; display:flex; align-items:center; gap:2px; height:18px; }
-.wr-step{ flex:1 1 0; height:8px; border:0; padding:0; border-radius:2px; cursor:pointer; background:var(--wr-muted); opacity:.5; }
-.wr-step.nowcast{ background:var(--wr-nowcast); }
-.wr-step.seen{ opacity:.95; }
-.wr-step.on{ height:16px; opacity:1; background:var(--wr-text); }
-.wr-when{ flex:0 0 auto; text-align:right; line-height:1.25; min-width:118px; }
-.wr-when b{ display:block; font-size:14px; font-weight:600; }
-.wr-when span{ font-size:10.5px; color:var(--wr-muted); }
-.wr-when.nowcast b{ color:var(--wr-nowcast); }
-.wr-alert{
-  position:absolute; left:56px; top:12px; z-index:1000; max-width:300px;   /* right of the zoom buttons */
-  padding:8px 11px; border-radius:10px; background:var(--wr-panel);
-  border:1px solid var(--wr-amber); font-size:12px; line-height:1.4; display:none;
-}
-.wr-alert b{ display:block; font-size:9.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--wr-amber); }
-.wr-footer{
-  display:flex; align-items:flex-start; justify-content:space-between; gap:6px 14px;
-  margin-top:8px; flex-wrap:wrap; font-size:10.5px; color:var(--wr-muted);
-}
-.wr-footer a{ color:inherit; }
-.wr-credits{ max-width:900px; }
-.wr-open{
-  display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:700; text-decoration:none;
-  padding:5px 10px; border-radius:var(--wr-ctl-radius); border:1px solid var(--wr-border);
-  background:var(--wr-tint); color:var(--wr-text) !important; white-space:nowrap;
-}
-.wr-open:hover{ border-color:var(--wr-accent); color:var(--wr-accent) !important; }
-/* Keys in Windy's manner: the layer's own colours with the values on them */
-.wr-keys{ position:absolute; left:12px; bottom:76px; z-index:1000; display:flex; flex-direction:column; gap:6px; pointer-events:none; }
-.wr-key{
-  display:none; width:270px; padding:5px 8px 6px; border-radius:10px;
-  background:var(--wr-panel); border:1px solid var(--wr-border); font-size:10.5px; line-height:1.35;
-}
-.wr-key .row{ display:flex; align-items:center; gap:6px; margin-top:4px; }
-.wr-key .unit{ flex:0 0 34px; font-weight:600; font-size:9.5px; font-family:var(--wr-font); color:var(--wr-muted); }
-.wr-key .grad{ position:relative; flex:1 1 auto; height:15px; border-radius:3px; overflow:hidden; }
-.wr-key .grad span{
-  position:absolute; top:0; line-height:15px; transform:translateX(-50%); white-space:nowrap;
-  font-weight:600; font-size:9.5px; font-family:var(--wr-font); color:#fff; text-shadow:0 0 2px #000, 0 0 2px #000;
-}
-.wr-fail{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:20px; text-align:center; color:#fff; }
-@media (max-width:600px){ .wr-key{ width:210px; } .wr-when{ min-width:90px; } }
+body{ margin:0; font-family:system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size:14px; line-height:1.5;
+      background:#fff; color:#222; }
+body.dark{ background:#16181d; color:#e8e9ec; }
+main{ max-width:1350px; margin:0 auto; padding:12px 14px; }
+h1{ margin:0 0 10px; font-size:20px; font-weight:600; }
+h1 span{ font-size:14px; font-weight:400; opacity:.7; margin-left:8px; }
+.wr-btn{ padding:3px 11px; border:1px solid #c8ccd2; border-radius:4px; background:transparent; color:inherit; font-size:13px; }
+.wr-btn-on{ background:#2f6fb0; border-color:#2f6fb0; color:#fff; }
+body.dark .wr-btn{ border-color:#4a4f58; }
+body.dark .wr-btn-on{ background:#6ea8e6; border-color:#6ea8e6; color:#111; }
 </style>
 </head>
 <body>
-<div class="wr-page">
-  <h1 class="wr-title"><span data-i18n="Radar" style="font-size:inherit;font-weight:inherit;color:inherit">Radar</span><span id="wrStation"></span></h1>
-
-  <div class="wr-bar">
-    <div class="wr-tabs" id="wrLayers" role="group" aria-label="Map layers" data-i18n-attr="aria-label:Map layers">
-      <button class="wr-tab" data-layer="radar" aria-pressed="true" data-i18n="Radar">Radar</button>
-      <button class="wr-tab" data-layer="satellite" aria-pressed="false" data-i18n="Satellite">Satellite</button>
-      <button class="wr-tab" data-layer="wind" aria-pressed="true" data-i18n="Wind">Wind</button>
-      <button class="wr-tab" data-layer="arrows" aria-pressed="false" data-i18n="Motion">Motion</button>
-      <button class="wr-tab" data-layer="cells" aria-pressed="false" data-i18n="Storm cells">Storm cells</button>
-      <button class="wr-tab" data-layer="lightning" aria-pressed="false" data-i18n="Lightning">Lightning</button>
-      <button class="wr-tab" data-layer="alerts" aria-pressed="true" data-i18n="Warnings">Warnings</button>
-      <button class="wr-tab" data-layer="coverage" aria-pressed="false" data-i18n="Coverage">Coverage</button>
-    </div>
-    <div class="wr-opts">
-      <label class="wr-scheme"><span data-i18n="Colours">Colours</span><select id="wrScheme"></select></label>
-      <label class="wr-scheme"><span data-i18n="Map">Map</span>
-        <input type="range" id="wrBright" min="0.4" max="2" step="0.05" value="1" aria-label="Map brightness" data-i18n-attr="aria-label:Map brightness">
-      </label>
-      <label class="wr-scheme"><span data-i18n="Units">Units</span>
-        <select id="wrWindUnit" aria-label="Wind"></select><select id="wrRainUnit" aria-label="Rain rate"></select>
-      </label>
-    </div>
-  </div>
-
-  <div class="wr-stage" id="wrStage">
-    <div id="wrMap"></div>
-    <div class="wr-status"><span class="wr-status-dot" id="wrStatusDot"></span><span id="wrStatusText" data-i18n="Loading…">Loading&hellip;</span></div>
-    <div class="wr-alert" id="wrAlert"></div>
-    <div class="wr-keys"><div class="wr-key" id="wrRadarKey"></div><div class="wr-key" id="wrWindKey"></div></div>
-    <div class="wr-timeline">
-      <button class="wr-play" id="wrPlay" type="button" aria-label="Play the radar"></button>
-      <div class="wr-steps" id="wrSteps"></div>
-      <div class="wr-when" id="wrWhen"><b>&nbsp;</b><span>&nbsp;</span></div>
-    </div>
-  </div>
-
-  <div class="wr-footer">
-    <span class="wr-credits"><span id="wrCredits"></span> <span id="wrHelp" data-i18n="Drag to pan, scroll or pinch to zoom; the amber pin marks the weather station.">Drag to pan, scroll or pinch to zoom; the amber pin marks the weather station.</span></span>
-    <a class="wr-open" href="https://librewxr.net/" target="_blank" rel="noopener">LibreWXR &#8599;</a>
-  </div>
-</div>
-
+<main>
+  <h1><span data-i18n="Radar" style="font-size:inherit;opacity:1;margin:0">Radar</span><span id="station"></span></h1>
+  <div data-weewx-radar-page data-own="true"></div>
+</main>
 <script src="js/leaflet-1.9.4/leaflet.js"></script>
 <script src="js/weewx-radar.js"></script>
 <script>
+// a plain page, light or dark with the visitor's system
 (function(){
-  var R = window.WeewxRadar;
-  if (!R) { document.getElementById('wrStatusText').textContent = 'Radar unavailable (js/weewx-radar.js)'; return; }
-  var T = R.T, esc = R.esc, Q = R.query;
-
-  var REFRESH_MS = 2 * 60 * 1000, CFG_POLL_MS = 60 * 1000, FRAME_MS = 500;
-  var $ = function(id){ return document.getElementById(id); };
-  var statusDot = $('wrStatusDot'), statusText = $('wrStatusText'), stepsEl = $('wrSteps'), whenEl = $('wrWhen');
-  var playBtn = $('wrPlay'), alertEl = $('wrAlert'), schemeEl = $('wrScheme'), brightEl = $('wrBright'), layersEl = $('wrLayers');
-  var radarKey = $('wrRadarKey'), windKey = $('wrWindKey'), windEl = $('wrWindUnit'), rainEl = $('wrRainUnit');
-  var rm = null, cfg = null;
-
-  function setStatus(cls, text){ statusDot.className = 'wr-status-dot' + (cls ? ' ' + cls : ''); statusText.textContent = text; }
-  R.SCHEMES.forEach(function(n, i){ var o = document.createElement('option'); o.value = String(i); o.textContent = n; schemeEl.appendChild(o); });
-  ['mph', 'kmh', 'kt', 'ms', 'bf'].forEach(function(u){ var o = document.createElement('option'); o.value = u; o.textContent = R.WIND_NAME[u]; windEl.appendChild(o); });
-  [['mm', 'mm/h'], ['in', 'in/h']].forEach(function(u){ var o = document.createElement('option'); o.value = u[0]; o.textContent = u[1]; rainEl.appendChild(o); });
-
-  function playIcon(playing){
-    playBtn.innerHTML = playing
-      ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="1" width="3" height="10" fill="currentColor"/><rect x="7" y="1" width="3" height="10" fill="currentColor"/></svg>'
-      : '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1 L11 6 L2.5 11 Z" fill="currentColor"/></svg>';
-    playBtn.setAttribute('aria-label', playing ? T('Pause the radar') : T('Play the radar'));
-  }
-  function drawSteps(frames){
-    stepsEl.innerHTML = '';
-    frames.forEach(function(f, i){
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'wr-step' + (f.kind === 'nowcast' ? ' nowcast' : '');
-      b.setAttribute('aria-label', rm.label(i).join(', '));
-      b.addEventListener('click', function(){ rm.stop(); rm.show(i); });
-      stepsEl.appendChild(b);
-    });
-  }
-  function onShow(idx){
-    Array.prototype.forEach.call(stepsEl.children, function(b, k){
-      b.classList.toggle('on', k === idx);
-      b.classList.toggle('seen', k <= idx);
-    });
-    var lb = rm.label(idx);
-    whenEl.innerHTML = '<b>' + esc(lb[0]) + '</b><span>' + esc(lb[1]) + '</span>';
-    whenEl.classList.toggle('nowcast', rm.radarFrames[idx].kind === 'nowcast');
-  }
-  function setRadarKey(){
-    radarKey.style.display = rm && rm.on.radar ? 'block' : 'none';
-    if (rm && rm.on.radar) radarKey.innerHTML = R.radarKeyHtml(rm.scheme);
-  }
-  // the wind key, with the model's wind at the station beside the sensor's
-  function setWindKey(){
-    if (!rm) return;
-    windKey.style.display = rm.on.wind ? 'block' : 'none';
-    if (!rm.on.wind) return;
-    if (rm.wind.failed && !rm.wind.grid) { windKey.textContent = T('Wind unavailable (Open-Meteo)'); return; }
-    var model = rm.modelHere();
-    var extra = model === null ? '' : '<div style="margin-top:3px">' + esc(T('Model at the station')) + ' ' + R.windText(model) +
-      (rm.ownData ? ' · ' + esc(T('station')) + ' ' + R.windText(rm.ownData.speed) : '') + '</div>';
-    windKey.innerHTML = R.windKeyHtml(extra);
-  }
-  function credits(){ if (rm) $('wrCredits').innerHTML = rm.credits(true); }
-  function syncDisabled(){
-    ['arrows', 'cells', 'lightning'].forEach(function(k){
-      var b = layersEl.querySelector('[data-layer="' + k + '"]');
-      b.disabled = !rm.on.radar;
-      b.title = rm.on.radar ? '' : T('Drawn on the radar: turn Radar on');
-    });
-  }
-  function onAlertHere(here){
-    if (!here.length) { alertEl.style.display = 'none'; return; }
-    var p = here[0].properties || {};
-    alertEl.innerHTML = '<b>' + esc(T('Warning at the station')) + '</b>' + esc(R.alertTitle(p)) +
-      (here.length > 1 ? ' (+' + (here.length - 1) + ' ' + esc(T('more')) + ')' : '');
-    alertEl.style.borderColor = R.alertColour(p);
-    alertEl.style.display = 'block';
-  }
-
-  // radar.json: when the service has read a newer frame, fetch the frames now
-  function watchRadarJson(){
-    if (document.hidden) return;
-    R.jsonData('radar.json').then(function(j){
-      var seen = cfg && cfg.frame_time;
-      rm.setConfig(j); cfg = j; credits();
-      if (j.frame_time && j.frame_time !== seen) rm.loadFrames();
-    }).catch(function(){});
-  }
-
-  R.start().then(function(c){
-    cfg = c;
-    document.title = T('Radar') + (cfg.station ? ' — ' + cfg.station : '');
-    $('wrStation').textContent = cfg.station || '';
-    R.watchTheme(function(t){ if (rm) rm.setTheme(t); });
-    rm = new R.RadarMap($('wrMap'), cfg, 'page', {
-      onFrames: drawSteps, onShow: onShow, onPlay: playIcon, onStatus: setStatus, onAlertHere: onAlertHere,
-      onWind: setWindKey, onUnits: function(){ windEl.value = R.windUnit(); rainEl.value = R.rainUnit(); setWindKey(); setRadarKey(); },
-      onScheme: function(n){ schemeEl.value = String(n); setRadarKey(); },
-      onBase: function(b){ brightEl.value = String(b); credits(); }
-    });
-    rm.on.alerts = true;
-    schemeEl.value = String(rm.scheme);
-    windEl.value = R.windUnit(); rainEl.value = R.rainUnit();
-    syncDisabled(); setRadarKey(); setWindKey(); credits();
-    rm.setWind(true);
-    rm.loadFrames(0);          // plays once through, then rests on the latest radar
-    rm.loadAlerts();
-    rm.map.on('moveend', function(){ if (rm.on.alerts) rm.loadAlerts(); });
-    setInterval(function(){ if (!document.hidden) { rm.loadFrames(); if (rm.on.alerts) rm.loadAlerts(); } }, REFRESH_MS);
-    setInterval(watchRadarJson, CFG_POLL_MS);
-    setInterval(function(){ if (!document.hidden) rm.readOwn(); }, 60 * 1000);
-    setInterval(function(){ if (rm.on.wind && !document.hidden) rm.refreshWind(); }, 15 * 60 * 1000);
-    document.addEventListener('visibilitychange', function(){ if (!document.hidden) { rm.loadFrames(); rm.readOwn(); } });
-    fitStage();
-  }).catch(function(e){
-    // Most often the map library or radar.json isn't on the web server: name it.
-    setStatus('error', T('Radar unavailable') + ' (' + (e.leaflet ? e.message : e.status === 404 ? 'jsondata/radar.json' : e.message) + ')');
-    console.warn('weewx-radar:', e.message);
-  });
-  playIcon(false);
-
-  playBtn.addEventListener('click', function(){ if (!rm) return; if (rm.timer) rm.stop(); else rm.play(FRAME_MS); });
-  layersEl.addEventListener('click', function(e){
-    var btn = e.target.closest('.wr-tab');
-    if (!btn || !rm) return;
-    var k = btn.getAttribute('data-layer');
-    rm.on[k] = !rm.on[k];
-    btn.setAttribute('aria-pressed', rm.on[k] ? 'true' : 'false');
-    syncDisabled();
-    if (k === 'satellite') rm.buildSatellite();
-    else if (k === 'wind') rm.setWind(rm.on.wind);
-    else if (k === 'coverage') rm.buildCoverage();
-    else if (k === 'alerts') rm.loadAlerts();
-    else rm.buildRadar();        // radar, arrows, cells, lightning are all in the radar tiles
-    setRadarKey(); credits();
-    rm.show(rm.idx < 0 ? rm.nowIdx : rm.idx);
-  });
-  // Colours, Map and Units are remembered in this browser; the widgets on the site follow them.
-  schemeEl.addEventListener('change', function(){ R.store('radarColourScheme', schemeEl.value); if (rm) rm.setScheme(+schemeEl.value); });
-  brightEl.addEventListener('input', function(){ R.store('radarMapBrightness', brightEl.value); if (rm) rm.setBase(); });
-  windEl.addEventListener('change', function(){ R.store('radarWindUnit', windEl.value); if (rm) rm.refreshOwn(); setWindKey(); });
-  rainEl.addEventListener('change', function(){ R.store('radarRainUnit', rainEl.value); setRadarKey(); });
-
-  // ---- the map fills the window (also inside an iframe of a skin)
-  var stage = $('wrStage');
-  function fitStage(){
-    var used = document.body.scrollHeight - stage.offsetHeight;
-    stage.style.height = Math.max(320, window.innerHeight - used - 2) + 'px';
-    if (rm) rm.resize();
-  }
-  fitStage();
-  window.addEventListener('resize', function(){ clearTimeout(fitStage.t); fitStage.t = setTimeout(fitStage, 150); });
+  var dark = !/[?&]theme=light/.test(location.search) &&
+    (/[?&]theme=dark/.test(location.search) || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
+  document.body.classList.add(dark ? 'dark' : 'light');
+  if (window.WeewxRadar) WeewxRadar.jsonData('radar.json').then(function(c){
+    document.getElementById('station').textContent = c.station || '';
+    document.title = 'Radar' + (c.station ? ' — ' + c.station : '');
+  }).catch(function(){});
 })();
 </script>
+<script src="js/radar-page.js"></script>
 </body>
 </html>

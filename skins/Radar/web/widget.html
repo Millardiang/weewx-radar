@@ -12,9 +12,9 @@ the Seasons and Belchertown hooks use it directly). It fills its frame.
                  radar page; the credits are in the hover tip
   ?page=URL      the radar page a click opens (relative to this widget): the
                  skin's own radar page, which the installer makes for Seasons
-                 and Belchertown; without it, index.html in the skin's look (?skin=)
-  ?skin=         seasons, belchertown, divumwx: the nowcast's fonts and colours,
-                 and the look of the page a click opens
+                 and Belchertown; without it, index.html (the generic page)
+  ?skin=         seasons or belchertown: that skin's fonts and colours
+                 (?font= Seasons' Open Sans from its report); else a plain look
   ?view=strip    the map, live (drag, zoom), with the timeline and credits
   ?view=nowcast  the rain at the station: minutes to rain or until dry, the
                  last and next hour as bars, the nearest rain
@@ -27,38 +27,34 @@ AGPL-3.0-or-later; public server api.librewxr.net, CC BY 4.0.
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Radar</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&display=swap" rel="stylesheet">
 <script>
+/* The widget's fonts and colours are the skin's it sits in: ?skin=seasons
+   (Open Sans from the Seasons report, ?font=), belchertown (Roboto, as
+   Belchertown loads it), or a plain look. The map is the same in all. */
 (function(){
-  var skin = new URLSearchParams(location.search).get('skin') || 'plain';
-  if (!/^(plain|seasons|belchertown|divumwx)$/.test(skin)) skin = 'plain';
+  var q = new URLSearchParams(location.search), skin = q.get('skin') || 'plain';
+  if (!/^(plain|seasons|belchertown)$/.test(skin)) skin = 'plain';
   document.documentElement.setAttribute('data-skin', skin);
-  var f = { divumwx: 'Lexend:wght@400;500;600', belchertown: 'Roboto:wght@300;400;500' }[skin];
-  if (f) document.write('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=' + f + '&display=swap">');
+  if (skin === 'belchertown') document.write('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500&display=swap">');
+  var font = q.get('font');
+  if (skin === 'seasons' && font && /^[\w.\/-]+\.woff2?$/.test(font))
+    document.write('<style>@font-face{font-family:"Open Sans";src:url("' + font + '") format("woff2")}</style>');
 })();
 </script>
 <link rel="stylesheet" href="js/leaflet-1.9.4/leaflet.css">
 <style>
-:root, [data-theme="light"]{
-  --wr-accent:#2f6fb0; --wr-good:#2ecc71; --wr-warn:#e6a23c; --wr-danger:#e74c3c;
-  --wr-bg:#FFFFFF; --wr-text:#1D2C4E; --wr-muted:#5C6672; --wr-border:#C9CFD8;
-  --wr-panel:rgba(255,255,255,.82); --wr-nowcast:#3b6fc0; --wr-past:#7d8aa8;
+:root{
+  --wr-font:system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --wr-bg:#fff; --wr-text:#222; --wr-muted:#666; --wr-border:#c8ccd2; --wr-accent:#2f6fb0; --wr-panel:rgba(255,255,255,.88);
 }
-[data-theme="dark"]{
-  --wr-accent:#6ea8e6;
-  --wr-bg:#16181d; --wr-text:#e8e9ec; --wr-muted:#9aa0aa; --wr-border:#3a3f48;
-  --wr-panel:rgba(22,24,29,.85); --wr-nowcast:#7fb6ff;
-}
+[data-theme="dark"]{ --wr-bg:#16181d; --wr-text:#e8e9ec; --wr-muted:#9aa0aa; --wr-border:#3a3f48; --wr-accent:#6ea8e6; --wr-panel:rgba(22,24,29,.85); color-scheme:dark; }
+/* Seasons: its own font and colours (seasons.css) */
+[data-skin="seasons"]{ --wr-font:'Open Sans', arial, sans-serif; --wr-bg:#fff; --wr-text:#000; --wr-muted:#666; --wr-border:#aaa; --wr-accent:#4282b4; }
+/* Belchertown: its own font and colours (style.css), light and dark */
+[data-skin="belchertown"]{ --wr-font:Roboto, sans-serif; --wr-bg:#fff; --wr-text:#333; --wr-muted:#777; --wr-border:#D7D7D7; --wr-accent:#337ab7; }
+[data-skin="belchertown"][data-theme="dark"]{ --wr-bg:#222; --wr-text:#fff; --wr-muted:#aaa; --wr-border:#464545; --wr-accent:#4a9ae0; --wr-panel:rgba(34,34,34,.88); }
 *{ box-sizing:border-box; }
 html, body{ margin:0; padding:0; height:100%; overflow:hidden; }
-:root{ --wr-font:system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
-[data-skin="seasons"]{ --wr-font:'Open Sans', arial, sans-serif; --wr-accent:#4282b4; --wr-text:#000; --wr-border:#aaa; --wr-bg:#fff; --wr-nowcast:#4282b4; }
-[data-skin="belchertown"]{ --wr-font:Roboto, sans-serif; --wr-accent:#337ab7; --wr-border:#D7D7D7; --wr-text:#333; }
-[data-skin="belchertown"][data-theme="dark"]{ --wr-bg:#222; --wr-text:#fff; --wr-border:#464545; --wr-accent:#4a9ae0; }
-[data-skin="divumwx"]{ --wr-font:Lexend, 'Helvetica Neue', Helvetica, Arial, sans-serif; --wr-accent:#B45309; --wr-bg:#fff; --wr-text:#1D2C4E; }
-[data-skin="divumwx"][data-theme="dark"]{ --wr-accent:#D3A94C; --wr-bg:#111834; --wr-text:#E9E4D4; --wr-border:#2A3358; }
 body{ background:transparent; color:var(--wr-text); font-family:var(--wr-font); font-size:12px; }
 #box{ position:absolute; inset:0; overflow:hidden; background:#626a78; }
 #map{ position:absolute; inset:0; }
@@ -66,7 +62,7 @@ body{ background:transparent; color:var(--wr-text); font-family:var(--wr-font); 
 #link{ position:absolute; inset:0; z-index:900; display:block; }
 #chip{
   position:absolute; right:6px; top:6px; z-index:950; display:flex; align-items:center; gap:4px;
-  padding:1px 7px; border-radius:999px; background:rgba(0,0,0,.55); color:#fff; font:10px 'IBM Plex Mono',ui-monospace,monospace;
+  padding:1px 6px; border-radius:3px; background:rgba(0,0,0,.55); color:#fff; font-size:10px; font-variant-numeric:tabular-nums;
   white-space:nowrap; pointer-events:none;
 }
 #chip i{ width:6px; height:6px; border-radius:50%; background:#999; }
@@ -77,12 +73,12 @@ body{ background:transparent; color:var(--wr-text); font-family:var(--wr-font); 
 #play{ flex:0 0 auto; width:20px; height:20px; padding:0; border-radius:50%; border:1px solid var(--wr-border); background:transparent;
        color:var(--wr-text); cursor:pointer; display:flex; align-items:center; justify-content:center; }
 #segs{ flex:1 1 auto; display:flex; align-items:center; gap:2px; height:12px; }
-#segs span{ flex:1 1 0; height:6px; border-radius:2px; cursor:pointer; background:var(--wr-past); opacity:.5; }
-#segs span.nowcast{ background:var(--wr-nowcast); }
-#segs span.seen{ opacity:.95; }
+#segs span{ flex:1 1 0; height:6px; border-radius:1px; cursor:pointer; background:var(--wr-text); opacity:.3; }
+#segs span.nowcast{ background:var(--wr-accent); }
+#segs span.seen{ opacity:.7; }
 #segs span.on{ height:11px; opacity:1; background:var(--wr-text); }
-#when{ flex:0 0 auto; font:9px 'IBM Plex Mono',ui-monospace,monospace; white-space:nowrap; }
-#when.nowcast{ color:var(--wr-nowcast); }
+#when{ flex:0 0 auto; font-size:10px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+#when.nowcast{ color:var(--wr-accent); }
 #credit{ position:absolute; right:4px; top:22px; z-index:950; display:none; max-width:calc(100% - 8px); padding:1px 5px; border-radius:3px;
          background:var(--wr-panel); font-size:8px; line-height:1.35; text-align:right; }
 #credit a{ color:inherit; }
@@ -98,17 +94,17 @@ body.nowcast #now{ display:block; }
 body.nowcast #box{ display:none; }
 #now .left{ position:absolute; left:0; top:0; bottom:16px; width:60%; padding:10px 12px; display:flex; flex-direction:column; justify-content:center; gap:4px; }
 #now .rule{ position:absolute; left:60%; top:6px; bottom:6px; width:1px; background:var(--wr-border); }
-#now .facts{ position:absolute; left:60%; right:0; top:0; bottom:16px; padding:0 10px 0 12px; display:flex; flex-direction:column; justify-content:center; gap:9px; overflow:hidden; }
+#now .facts{ position:absolute; left:60%; right:0; top:0; bottom:16px; padding:0 10px 0 12px; display:flex; flex-direction:column; justify-content:center; gap:8px; overflow:hidden; }
 #now .hero{ display:flex; align-items:baseline; gap:6px; min-width:0; }
-#now .hero b{ font-size:40px; font-weight:500; line-height:1; white-space:nowrap; }
-#now .hero b.words{ font-size:30px; }
-#now .hero span{ font-size:14px; color:var(--wr-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#now .hero b{ font-size:36px; font-weight:400; line-height:1; white-space:nowrap; font-variant-numeric:tabular-nums; }
+#now .hero b.words{ font-size:28px; }
+#now .hero span{ font-size:13px; color:var(--wr-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #now .sub{ font-size:11px; color:var(--wr-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #now svg{ display:block; width:100%; height:46px; margin-top:4px; overflow:visible; }
-#now .axis{ font:8px 'IBM Plex Mono',ui-monospace,monospace; color:var(--wr-muted); display:flex; justify-content:space-between; }
-#now .k{ display:block; font-size:8.5px; font-weight:500; letter-spacing:.08em; text-transform:uppercase; color:var(--wr-accent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#now .v{ display:block; font:12px 'IBM Plex Mono',ui-monospace,monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#now .credit{ position:absolute; right:8px; bottom:3px; font:8px 'IBM Plex Mono',ui-monospace,monospace; opacity:.7; white-space:nowrap; }
+#now .axis{ font-size:9px; color:var(--wr-muted); display:flex; justify-content:space-between; }
+#now .k{ display:block; font-size:10px; color:var(--wr-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#now .v{ display:block; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#now .credit{ position:absolute; right:8px; bottom:3px; font-size:8px; opacity:.7; white-space:nowrap; }
 #now .credit a{ color:inherit; }
 </style>
 </head>
@@ -161,13 +157,13 @@ body.nowcast #box{ display:none; }
   }
 
   // The page a click opens: the skin's own radar page (?page=, made by the
-  // installer for Seasons and Belchertown), else index.html in the skin's look.
+  // installer for Seasons and Belchertown), else index.html, the generic page.
   function pageUrl(){
     var p = Q.get('page');
     if (p && !/^\s*javascript:/i.test(p)) return p;
     if (cfg.page === false) return '';
     var q = new URLSearchParams();
-    ['skin', 'lang', 'wind', 'rain', 'theme'].forEach(function(k){ if (Q.get(k)) q.set(k, Q.get(k)); });
+    ['lang', 'wind', 'rain', 'theme'].forEach(function(k){ if (Q.get(k)) q.set(k, Q.get(k)); });
     return 'index.html' + (q.toString() ? '?' + q.toString() : '');
   }
 

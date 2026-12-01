@@ -32,8 +32,8 @@ Visitor settings, remembered in the browser (localStorage) and followed by
 every radar page and widget of the site: radarColourScheme,
 radarMapBrightness, radarWindUnit, radarRainUnit. URL parameters win:
 ?lang= ?wind= (mph kmh kt ms bf) ?rain= (mm in) ?theme= (light dark auto).
-The page's and widget's own colours and fonts follow ?skin= (see index.html);
-the map's look is the same in every skin.
+The page around the map gives it its fonts and colours (the Seasons page,
+the Belchertown page, or index.html); the map's look is the same in every skin.
 */
 (function(){
   'use strict';
@@ -58,7 +58,7 @@ the map's look is the same in every skin.
 
   // ---------------------------------------------------------------- words
   // lang/strings.json: { code: { "English phrase": "translation" } }, the
-  // codes of DivumWX's language files. The language: ?lang=, else
+  // codes of the 32 languages. The language: ?lang=, else
   // [Radar] language in radar.json, else the visitor's browser.
   var strings = null, lang = 'en';
   var LANG_ALIAS = { zh: 'cn', cs: 'cz', el: 'gr', nb: 'no', nn: 'no', ja: 'ja', 'en-us': 'en_US' };
@@ -92,16 +92,21 @@ the map's look is the same in every skin.
       });
     });
   }
-  function loadWords(pref){
+  // own: the page is weewx-radar's (index.html, widget.html), so its lang and
+  // dir are set; in a skin's page they are the skin's, and only the radar's
+  // own words (data-i18n) are translated.
+  function loadWords(pref, own, root){
     return getJSON(BASE + 'lang/strings.json')
       .then(function(all){
         lang = pickLang(pref, all);
         strings = all[lang] || {};
-        document.documentElement.lang = lang.replace('_', '-').replace(/^cn$/, 'zh').replace(/^cz$/, 'cs').replace(/^gr$/, 'el');
-        if (/^(ar|ur)$/.test(lang)) document.documentElement.dir = 'rtl';
+        if (own) {
+          document.documentElement.lang = lang.replace('_', '-').replace(/^cn$/, 'zh').replace(/^cz$/, 'cs').replace(/^gr$/, 'el');
+          if (/^(ar|ur)$/.test(lang)) document.documentElement.dir = 'rtl';
+        }
       })
       .catch(function(e){ console.warn('weewx-radar: words --', e.message); })
-      .then(function(){ translatePage(); });
+      .then(function(){ translatePage(root); });
   }
 
   // ---------------------------------------------------------------- units
@@ -144,28 +149,30 @@ the map's look is the same in every skin.
 
   // ---------------------------------------------------------------- theme
   // ?theme=, else the page around this one (same site: its <body> class
-  // dark/light, as Belchertown and DivumWX set), else the visitor's system.
-  function parentTheme(){
-    try {
-      var b = window.parent !== window && window.parent.document && window.parent.document.body;
-      if (b && (b.classList.contains('dark') || b.classList.contains('light'))) return b.classList.contains('dark') ? 'dark' : 'light';
-    } catch (e) {}
-    return null;
+  // dark/light, as Belchertown sets), else the visitor's system.
+  function bodyTheme(b){
+    return b && (b.classList.contains('dark') || b.classList.contains('light')) ? (b.classList.contains('dark') ? 'dark' : 'light') : null;
   }
-  function resolveTheme(){
+  function parentBody(){ try { return window.parent !== window && window.parent.document && window.parent.document.body; } catch (e) { return null; } }
+  // fixed: 'light' or 'dark' for a skin with one look (Seasons); else ?theme=,
+  // else the page's own <body class="dark|light"> (Belchertown), else the
+  // page around this one (an iframe on the same site), else the visitor's system
+  function resolveTheme(fixed){
     var q = Q.get('theme');
     if (q === 'dark' || q === 'light') return q;
-    if (document.documentElement.getAttribute('data-skin') === 'seasons') return 'light';     // Seasons has no dark look
-    return parentTheme() || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    if (fixed === 'dark' || fixed === 'light') return fixed;
+    return bodyTheme(document.body) || bodyTheme(parentBody()) ||
+      (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   }
-  function watchTheme(cb){
-    function apply(){ var t = resolveTheme(); document.documentElement.setAttribute('data-theme', t); cb(t); }
+  // Sets data-theme on el (default: the whole page) now and whenever it changes.
+  function watchTheme(cb, el, fixed){
+    el = el || document.documentElement;
+    function apply(){ var t = resolveTheme(fixed); el.setAttribute('data-theme', t); cb(t); }
     apply();
     if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', apply);
-    try {
-      var pb = window.parent !== window && window.parent.document && window.parent.document.body;
-      if (pb) new MutationObserver(apply).observe(pb, { attributes: true, attributeFilter: ['class'] });
-    } catch (e) {}
+    [document.body, parentBody()].forEach(function(b){
+      try { if (b) new MutationObserver(apply).observe(b, { attributes: true, attributeFilter: ['class'] }); } catch (e) {}
+    });
   }
 
   // ---------------------------------------------------------------- keys
@@ -761,8 +768,7 @@ the map's look is the same in every skin.
       '.wr-station svg{filter:drop-shadow(0 1px 2px rgba(0,0,0,.7))}' +
       '.wr-own{pointer-events:none}.wr-own svg{filter:drop-shadow(0 0 1.5px rgba(0,0,0,.95))}' +
       '.wr-own .lbl{position:absolute;left:50%;top:100%;transform:translate(-50%,2px);white-space:nowrap;font-weight:600;' +
-      'font-family:var(--wr-font,"Helvetica Neue",Helvetica,Arial,sans-serif);padding:0 5px;border-radius:6px;background:var(--wr-panel,rgba(10,15,34,.85));' +
-      'color:var(--wr-text,#E9E4D4);border:1px solid var(--wr-border,#2A3358)}' +
+      'font-family:inherit;padding:0 5px;border-radius:3px;background:rgba(0,0,0,.6);color:#fff}' +
       '.leaflet-container .wr-sat img.leaflet-tile{image-rendering:auto}';   // smooth enlargement (Leaflet sets Safari to sharp)
     var st = document.createElement('style');
     st.textContent = css;
@@ -773,16 +779,19 @@ the map's look is the same in every skin.
   // Loads radar.json (the station, server, settings) and the words; then
   // Leaflet. Resolves with radar.json. If Leaflet is missing from the site,
   // says so (the usual cause of a blank map: js/leaflet-1.9.4/ not copied).
-  function start(){
+  // opts.own: false in a skin's page (see loadWords); opts.root: where the radar's words are
+  function start(opts){
+    opts = opts || {};
+    var own = opts.own !== false;
     return jsonData('radar.json').then(function(cfg){
       if (cfg.units) cfgUnits = { wind: cfg.units.wind || 'mph', rain: cfg.units.rain || 'mm' };
       if (!isFinite(parseFloat(cfg.lat)) || !isFinite(parseFloat(cfg.lon))) throw new Error('no station latitude/longitude in radar.json');
-      return loadWords(cfg.language).then(function(){
+      return loadWords(cfg.language, own, opts.root).then(function(){
         if (!window.L || !window.L.map) { var e = new Error('js/leaflet-1.9.4/leaflet.js'); e.leaflet = true; throw e; }
         return cfg;
       });
     }, function(e){
-      return loadWords('auto').then(function(){ throw e; });
+      return loadWords('auto', own, opts.root).then(function(){ throw e; });
     });
   }
   // radar.json is fresh: the service is running and LibreWXR answers

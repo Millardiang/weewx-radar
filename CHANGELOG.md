@@ -36,29 +36,35 @@ First release of weewx-radar. It is the LibreWXR radar from DivumWX-3 (3.0.0β),
 - Warns when Pillow is missing.
 
 ### Web
-- `index.html`, the radar page (from `modalLibreRadar.html` 1.7.0), standalone or in an iframe:
+- The radar page (from `modalLibreRadar.html` 1.7.0), now `js/radar-page.js` built into a skin's page, or `index.html` (the generic page):
   - every layer, key, timeline, warning and credit as before;
   - new Units menu (wind and rain rate), remembered like Colours and Map;
-  - station name in the title; `?embed=1` drops the title line.
+  - station name in the generic page's title.
 - `widget.html`, new, from the DivumWX card (`cardWindyRadar.js` 2.7.0):
   - `map` view: just the map, played once, credits in the hover tip, a click opens the page;
   - `strip` view: live map, timeline and credits;
   - `nowcast` view: minutes to rain or until dry, the last and next hour as bars in the radar's colours, the nearest rain.
 - `embed.js`, new: `<div data-weewx-radar>` plus one script tag puts the widget in any page.
 - `js/weewx-radar.js`, the map code shared by page and widget. It was copied twice in DivumWX; now the two differ only by a profile of sizes.
-- Theme: `?theme=`, else the surrounding page's `body.dark` / `body.light` (Belchertown, DivumWX), else the visitor's system.
+- Theme: `?theme=`, else the page's own or surrounding page's `body.dark` / `body.light` (Belchertown), else the visitor's system; Seasons is always light.
 - Words: `lang/strings.json` holds DivumWX's 46 radar phrases plus 8 new ones (Dry, Peak, at, Now, Max, None, Units, Open the larger radar map) in 32 languages. The language comes from `?lang=`, then `[Radar] language`, then the browser. Credits stay in English.
 - Fixed: CARTO's label tiles are no longer fetched for a moment before `places.json` arrives.
 - If something is missing, the map says which file: `js/leaflet-1.9.4/leaflet.js` or `jsondata/radar.json`.
 
-### The radar page in the skin's own look
-- When the widget is clicked, the radar page now opens in the look of the skin it came from, not DivumWX's.
-- **Seasons:** the installer writes a Seasons page, `radar.html` (from `radar.html.tmpl`): Seasons' title bar, "❰ Current Conditions", Open Sans, blue `#4282b4`, grey borders, square corners, and underlined choices like its day/week/month/year buttons. The Radar box's title links to it.
-- **Belchertown:** the installer writes a page of Belchertown's own, `radar/` (or `radar-map/`), as Belchertown's documentation describes: its header, menu, page header and footer; Roboto, `#337ab7`, light and dark. It also adds **Radar** to Belchertown's menu (`menu.inc`, guarded so uninstalling hides it).
-- Both pages are built by the skin's own report, through `[[[CheetahGenerator]]]` in weewx.conf, with `skin.conf` unchanged. Uninstalling removes them. Templates of the owner's own are never overwritten.
-- `index.html` takes `?skin=seasons|belchertown|divumwx` for that skin's fonts, colours, corners and buttons, and `?embed=1` for a see-through background inside a skin's page. Without `?skin`, it has a plain look of its own, light or dark. DivumWX's look stays as `?skin=divumwx`.
-- The widget takes `?page=` (the page a click opens) and `?skin=`; `embed.js` takes `data-page` and `data-skin`.
-- In the dark looks, the menus and slider are dark too.
+### Installing for Seasons, Belchertown or any skin
+- The installer asks: "Do you want to install in Seasons (y/n)" and "Do you want to install in Belchertown (y/n)".
+  - Yes to a skin: that skin's widget and radar page.
+  - No to both: the generic widget (`embed.js`) and the generic page (`index.html`).
+  - These replace the earlier separate questions for the page, the widget and each report.
+- **Seasons:**
+  - The **widget** goes in Seasons' Radar box (`radar.inc`, guarded), in its font and colours, and the box's title links to the page.
+  - The **radar page** `radar.html` is a real Seasons page: title bar, "❰ Current Conditions", a Seasons widget titled Radar, and Seasons' own underlined buttons (`button` / `button_selected`), highlight and border colours.
+- **Belchertown:**
+  - The **widget** is the home page's radar (`radar_html`), in Roboto and Belchertown's colours, light or dark.
+  - The **radar page** (`radar/`, or `radar-map/`) is a page of Belchertown's own: header, menu, page header, footer, Belchertown's buttons (`btn` / `btn btn-primary`) and its light/dark switch.
+  - **Radar** is added to its menu (`menu.inc`, guarded).
+- **The skins' pages are no longer frames around a page of the radar's own.** The radar is built directly in the skin's page by the new `js/radar-page.js` with `css/radar-page.css` (layout only), so it takes the skin's fonts, colours and buttons. Both pages are built by the skin's own report through `[[[CheetahGenerator]]]` in weewx.conf, with `skin.conf` unchanged. Uninstalling, or answering n, removes them. Templates of the owner's own are never overwritten.
+- **No DivumWX look anywhere:** its fonts (Lexend, IBM Plex Mono), colours, pill buttons, uppercase amber labels and navy wind label are gone, and `?skin=divumwx` is no more. The generic page and widget have a plain look of their own, light or dark. The map keeps its Windy-like look in every skin.
 
 ### Tests and tools
 - `tests/test_service.py`, `test_places.py`: ported.

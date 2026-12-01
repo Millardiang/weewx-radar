@@ -56,8 +56,8 @@ install that couldn't write there, is put right by weewxd itself.
                                  # overrides it in that visitor's browser
     timeout = 20                 # seconds per request
     web_folder = radar           # below HTML_ROOT ('' to use HTML_ROOT itself)
-    page = true                  # the standalone radar page (web_folder/index.html)
-    widget = true                # the generic widget for any skin (embed.js; widget.html is always there)
+    page = true                  # the generic radar page (web_folder/index.html): set by the installer,
+    widget = true                # with the generic widget (embed.js), when neither Seasons nor Belchertown is chosen
     sync_web = true              # copy the web files again when their version differs
     station_wind = true          # write station.json (the station's wind at the pin)
     wind_interval = 60           # seconds between station.json writes
@@ -431,9 +431,10 @@ def to_ms(value, us_units):
 # ----------------------------------------------------------------------------- the web folder
 
 def web_files_excluded(page=True, widget=True):
-    """The web files left out by the installer's choices: the standalone
-    page (index.html) and the generic widget's embed script (embed.js).
-    widget.html is always copied: the Seasons and Belchertown hooks use it."""
+    """The web files left out by the installer's choices: the generic page
+    (index.html) and the generic widget's embed script (embed.js), not
+    needed when the radar is in Seasons or Belchertown. widget.html and the
+    page's scripts are always copied: the skins' own pages use them."""
     out = set()
     if not page:
         out.add("index.html")
@@ -496,8 +497,8 @@ def copy_tree(source_dir, dest_dir, say=None, exclude=()):
 
 
 # the files without which the page can't work: checked as well as VERSION
-KEY_FILES = ("index.html", "widget.html", "embed.js", "js/weewx-radar.js", "js/leaflet-1.9.4/leaflet.js",
-             "js/borders.json", "lang/strings.json")
+KEY_FILES = ("index.html", "widget.html", "embed.js", "js/weewx-radar.js", "js/radar-page.js", "css/radar-page.css",
+             "js/leaflet-1.9.4/leaflet.js", "js/borders.json", "lang/strings.json")
 
 
 def web_needs_copy(dest_dir, exclude=()):

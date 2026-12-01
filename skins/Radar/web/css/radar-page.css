@@ -1,0 +1,95 @@
+/*
+##############################################################################################
+# radar-page.css version 1.0.0-beta -- weewx-radar: the radar page's layout
+#  Copyright (C) 2026 Ian Millard, Sean Balfour
+#  GPLv3
+##############################################################################################
+Layout only. Fonts and colours come from the page the radar sits in (the
+Seasons page, the Belchertown page, or index.html): everything inherits
+them, and the few colours of its own are variables a page can set:
+  --wr-accent   the nowcast part of the timeline (default: the page's link blue)
+  --wr-panel    the panels over the map (keys, timeline, warning)
+  --wr-line     their borders
+  --wr-muted    small print
+  --wr-radius   their corners
+The map itself (base, radar, wind, names, borders) looks the same in every
+skin: that is js/weewx-radar.js.
+*/
+.wr-root{
+  --wr-accent:#2f6fb0; --wr-panel:rgba(255,255,255,.9); --wr-line:rgba(0,0,0,.25); --wr-muted:#666; --wr-radius:4px;
+  font:inherit; color:inherit;
+}
+.wr-root[data-theme="dark"]{
+  --wr-panel:rgba(30,30,30,.88); --wr-line:rgba(255,255,255,.25); --wr-muted:#aaa; color-scheme:dark;
+}
+.wr-root *, .wr-root *::before, .wr-root *::after{ box-sizing:border-box; }
+.wr-root select, .wr-root input, .wr-root button{ font:inherit; }
+/* the map's own buttons keep their shape whatever a skin does to every button */
+.wr-root .wr-play, .wr-root .wr-step{ color:inherit; text-transform:none; letter-spacing:normal; box-shadow:none; transition:none; min-width:0; }
+
+.wr-root .wr-bar{ display:flex; align-items:center; justify-content:space-between; gap:8px 16px; flex-wrap:wrap; margin:0 0 8px; }
+.wr-root .wr-tabs{ display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.wr-root .wr-tabs > *{ cursor:pointer; user-select:none; }
+.wr-root .wr-tabs > .wr-off{ opacity:.45; cursor:default; }
+.wr-root .wr-opts{ display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; font-size:.9em; }
+.wr-root .wr-opts label{ display:flex; align-items:center; gap:5px; margin:0; font-weight:inherit; }
+.wr-root .wr-opts select{ font-size:inherit; }
+
+.wr-root .wr-stage{ position:relative; width:100%; height:600px; overflow:hidden; border:1px solid var(--wr-line); border-radius:var(--wr-radius); }
+.wr-root .wr-map{ position:absolute; inset:0; background:#626a78; }
+.wr-root .leaflet-container{ font:inherit; }
+
+.wr-root .wr-status{
+  position:absolute; right:10px; top:10px; z-index:1000; display:flex; align-items:center; gap:6px;
+  padding:2px 8px; border-radius:3px; background:rgba(0,0,0,.55); color:#fff; font-size:.8em; white-space:nowrap; pointer-events:none;
+}
+.wr-root .wr-dot{ width:7px; height:7px; border-radius:50%; background:#999; flex-shrink:0; }
+.wr-root .wr-dot.live{ background:#4caf50; }
+.wr-root .wr-dot.error{ background:#e0503c; }
+
+.wr-root .wr-alert{
+  position:absolute; left:52px; top:10px; z-index:1000; max-width:300px; display:none;
+  padding:6px 10px; border-radius:var(--wr-radius); background:var(--wr-panel); border:1px solid var(--wr-line);
+  border-left:5px solid #f2d22e; font-size:.85em; line-height:1.35;
+}
+.wr-root .wr-alert b{ display:block; }
+
+.wr-root .wr-keys{ position:absolute; left:10px; bottom:70px; z-index:1000; display:flex; flex-direction:column; gap:6px; pointer-events:none; }
+.wr-root .wr-key{
+  display:none; width:270px; padding:4px 8px 6px; border-radius:var(--wr-radius);
+  background:var(--wr-panel); border:1px solid var(--wr-line); font-size:.75em; line-height:1.35;
+}
+.wr-root .wr-key .row{ display:flex; align-items:center; gap:6px; margin-top:4px; }
+.wr-root .wr-key .unit{ flex:0 0 34px; color:var(--wr-muted); }
+.wr-root .wr-key .grad{ position:relative; flex:1 1 auto; height:15px; border-radius:2px; overflow:hidden; }
+.wr-root .wr-key .grad span{
+  position:absolute; top:0; line-height:15px; transform:translateX(-50%); white-space:nowrap;
+  font-size:9.5px; font-weight:600; color:#fff; text-shadow:0 0 2px #000, 0 0 2px #000;
+}
+
+.wr-root .wr-timeline{
+  position:absolute; left:10px; right:10px; bottom:10px; z-index:1000; display:flex; align-items:center; gap:10px;
+  padding:6px 10px; border-radius:var(--wr-radius); background:var(--wr-panel); border:1px solid var(--wr-line);
+}
+.wr-root .wr-play{
+  flex:0 0 auto; width:30px; height:30px; padding:0; border-radius:50%; cursor:pointer;
+  border:1px solid var(--wr-line); background:transparent; color:inherit; display:flex; align-items:center; justify-content:center;
+}
+.wr-root .wr-steps{ flex:1 1 auto; display:flex; align-items:center; gap:2px; height:16px; }
+.wr-root .wr-step{ flex:1 1 0; height:7px; border:0; padding:0; border-radius:1px; cursor:pointer; background:currentColor; opacity:.3; }
+.wr-root .wr-step.nowcast{ background:var(--wr-accent); }
+.wr-root .wr-step.seen{ opacity:.7; }
+.wr-root .wr-step.on{ height:14px; opacity:1; background:currentColor; }
+.wr-root .wr-when{ flex:0 0 auto; min-width:110px; text-align:right; line-height:1.25; font-variant-numeric:tabular-nums; }
+.wr-root .wr-when b{ display:block; }
+.wr-root .wr-when span{ font-size:.8em; color:var(--wr-muted); }
+.wr-root .wr-when.nowcast b{ color:var(--wr-accent); }
+
+.wr-root .wr-footer{ margin-top:6px; font-size:.75em; color:var(--wr-muted); line-height:1.45; }
+.wr-root .wr-footer a{ color:inherit; }
+
+@media (max-width:600px){
+  .wr-root .wr-key{ width:200px; }
+  .wr-root .wr-when{ min-width:80px; }
+  .wr-root .wr-alert{ max-width:200px; }
+}

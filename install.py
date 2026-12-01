@@ -43,7 +43,7 @@ def loader():
 # the tree.
 WEB_FILES = [
     'index.html', 'widget.html', 'embed.js',
-    'js/weewx-radar.js', 'js/borders.json',
+    'js/weewx-radar.js', 'js/radar-page.js', 'js/borders.json', 'css/radar-page.css',
     'js/leaflet-1.9.4/leaflet.js', 'js/leaflet-1.9.4/leaflet.css', 'js/leaflet-1.9.4/LICENSE.txt',
     'js/leaflet-1.9.4/images/layers.png', 'js/leaflet-1.9.4/images/layers-2x.png',
     'js/leaflet-1.9.4/images/marker-icon.png', 'js/leaflet-1.9.4/images/marker-icon-2x.png',
@@ -113,9 +113,9 @@ SCHEMES = ('Black and White', 'Rainviewer Original', 'Universal Blue', 'Titan', 
 UNINSTALL_CONFIG = {
     'Radar': dict(DEFAULTS),
     'StdReport': {
-        'SeasonsReport': {'Extras': {'weewx_radar_widget': '', 'weewx_radar_page': '', 'weewx_radar_link': ''},
+        'SeasonsReport': {'Extras': {'weewx_radar_widget': '', 'weewx_radar_base': '', 'weewx_radar_link': ''},
                           'CheetahGenerator': {'ToDate': {'weewx_radar': {'template': ''}}}},
-        'Belchertown': {'Extras': {'weewx_radar_page': '', 'weewx_radar_folder': ''},
+        'Belchertown': {'Extras': {'weewx_radar_base': '', 'weewx_radar_folder': ''},
                         'CheetahGenerator': {'ToDate': {'weewx_radar': {'template': ''}}}},
     },
 }
@@ -300,7 +300,8 @@ def is_ours(html):
 
 SEASONS_PAGE = 'radar.html'          # in the Seasons report's folder, beside index.html
 PAGE_MARK = '## weewx-radar page'    # first line of the page templates the installer writes
-SKIN_KEYS = ('weewx_radar_widget', 'weewx_radar_page', 'weewx_radar_link', 'weewx_radar_folder')
+SKIN_KEYS = ('weewx_radar_widget', 'weewx_radar_base', 'weewx_radar_link', 'weewx_radar_folder',
+             'weewx_radar_page')    # the last: an earlier 1.0.0-beta build's, removed when found
 
 
 def page_from_web(cfg, report, target):
@@ -344,9 +345,11 @@ def unset_skin_keys(section):
             del section['CheetahGenerator']
 
 
-SEASONS_TEMPLATE = PAGE_MARK + """ -- the radar in the Seasons look. Written by the
+SEASONS_TEMPLATE = PAGE_MARK + """ -- the radar page of the Seasons skin. Written by the
 ## weewx-radar installer, which rewrites it: to change the page, copy it under
 ## another name and point [[[CheetahGenerator]]] in weewx.conf at your copy.
+## A Seasons page: its title bar, styles and buttons; the radar is built in
+## it by $Extras.weewx_radar_base/js/radar-page.js.
 #errorCatcher Echo
 #encoding UTF-8
 <!DOCTYPE html>
@@ -357,20 +360,24 @@ SEASONS_TEMPLATE = PAGE_MARK + """ -- the radar in the Seasons look. Written by 
     <title>$station.location Radar</title>
     <link rel="icon" type="image/png" href="favicon.ico" />
     <link rel="stylesheet" type="text/css" href="seasons.css"/>
+    <link rel="stylesheet" type="text/css" href="$Extras.weewx_radar_base/js/leaflet-1.9.4/leaflet.css"/>
+    <link rel="stylesheet" type="text/css" href="$Extras.weewx_radar_base/css/radar-page.css"/>
     #if $station.station_url
     <link rel="canonical" href="$station.station_url/$filename" />
     #end if
     <script src="seasons.js"></script>
     <style>
-#radar_page {
-  margin: 10px 0 20px 0;
+#radar_widget .widget_contents {
+  margin-top: 8px;
 }
-#radar_page iframe {
-  display: block;
-  width: 100%;
-  height: calc(100vh - 170px);
-  min-height: 520px;
-  border: 0;
+#radar_widget .wr-root {
+  --wr-accent: var(--highlight-color);
+  --wr-line: var(--section-border-color);
+  --wr-radius: 0;
+}
+#radar_widget .wr-tabs .button,
+#radar_widget .wr-tabs .button_selected {
+  display: inline-block;
 }
     </style>
   </head>
@@ -381,19 +388,29 @@ SEASONS_TEMPLATE = PAGE_MARK + """ -- the radar in the Seasons look. Written by 
     <div id="contents">
       <p><a href="index.html">&#10096; $gettext("Current Conditions")</a></p>
 
-      <div id="radar_page">
-        <iframe src="$Extras.weewx_radar_page" title="Radar"></iframe>
+      <div id="radar_widget" class="widget">
+        <div class="widget_title">Radar</div>
+        <div class="widget_contents">
+          <div data-weewx-radar-page data-button-tag="a" data-button-class="button"
+               data-button-on-class="button_selected" data-theme-fixed="light"></div>
+        </div>
       </div>
 
       #include "identifier.inc"
     </div>
+
+    <script src="$Extras.weewx_radar_base/js/leaflet-1.9.4/leaflet.js"></script>
+    <script src="$Extras.weewx_radar_base/js/weewx-radar.js"></script>
+    <script src="$Extras.weewx_radar_base/js/radar-page.js"></script>
   </body>
 </html>
 """
 
-BELCHERTOWN_TEMPLATE = PAGE_MARK + """ -- the radar in the Belchertown look. Written by
+BELCHERTOWN_TEMPLATE = PAGE_MARK + """ -- the radar page of the Belchertown skin. Written by
 ## the weewx-radar installer, which rewrites it: to change the page, copy it to
 ## a folder of your own and point [[[CheetahGenerator]]] in weewx.conf at it.
+## A Belchertown page ("A page of your own"): its header, menu, page header,
+## footer, buttons and light/dark; the radar is built in it by radar-page.js.
 #errorCatcher Echo
 #encoding UTF-8
 #set global $page = "radar"
@@ -401,17 +418,32 @@ BELCHERTOWN_TEMPLATE = PAGE_MARK + """ -- the radar in the Belchertown look. Wri
 
     #include "header.html.tmpl"
 
+    <link rel="stylesheet" href="$relative_url/$Extras.weewx_radar_base/js/leaflet-1.9.4/leaflet.css" type="text/css" media="all" />
+    <link rel="stylesheet" href="$relative_url/$Extras.weewx_radar_base/css/radar-page.css" type="text/css" media="all" />
+    <style>
+.radar-page .wr-root { --wr-accent: #337ab7; --wr-line: #D7D7D7; --wr-radius: 4px; }
+.dark .radar-page .wr-root { --wr-line: #464545; }
+.radar-page .wr-tabs .btn { margin: 0; padding: 6px 12px; font-size: 14px; }
+.radar-page .wr-tabs .btn:not(.btn-primary) { background: transparent; color: #337ab7; border-color: #337ab7; }
+.dark .radar-page .wr-tabs .btn:not(.btn-primary) { color: #ddd; border-color: #555; }
+.radar-page .wr-opts select { width: auto; padding-right: 32px; }
+    </style>
+
     <div class="site-inner">
         <main class="content">
-            <article class="weewx about">
+            <article class="weewx about radar-page">
 
                     #include "page-header.inc"
 
-                    <iframe src="$relative_url/$Extras.weewx_radar_page" title="Radar" style="display:block;width:100%;height:calc(100vh - 230px);min-height:560px;border:0;margin:10px 0 20px 0"></iframe>
+                    <div data-weewx-radar-page data-button-class="btn" data-button-on-class="btn btn-primary"></div>
 
             </article>
         </main>
     </div>
+
+    <script src="$relative_url/$Extras.weewx_radar_base/js/leaflet-1.9.4/leaflet.js"></script>
+    <script src="$relative_url/$Extras.weewx_radar_base/js/weewx-radar.js"></script>
+    <script src="$relative_url/$Extras.weewx_radar_base/js/radar-page.js"></script>
 
     #include "footer.html.tmpl"
 """
@@ -422,9 +454,9 @@ MENU_END = '## weewx-radar end'
 
 def menu_block(folder):
     """Belchertown's menu link to the radar page; shown only while the
-    report has weewx_radar_page (uninstalling removes it)."""
+    report has weewx_radar_base (uninstalling removes it)."""
     return ("%s -- the radar page in the menu, while weewx-radar is installed\n"
-            "#if 'weewx_radar_page' in $Extras\n"
+            "#if 'weewx_radar_base' in $Extras\n"
             '<li class="menu-item menu-item-radar"><a href="$relative_url/%s/" itemprop="url">'
             '<span itemprop="name">Radar</span></a></li>\n'
             "#end if\n%s\n" % (MENU_BEGIN, folder, MENU_END))
@@ -538,51 +570,59 @@ def configure_radar(cfg, printer, ask=console_ask, pillow_available=None, skin_d
     elif key:
         r['carto_key'] = key
 
+    # The skins. Yes: that skin's widget and that skin's own radar page.
+    # Both no: the generic widget (embed.js) and the generic page (index.html).
     yn = ['y', 'n', 'yes', 'no']
-    r['page'] = 'true' if yes(ask('Install the standalone radar page (%s/index.html)? (y/n)' % r['web_folder'],
-                                  'y' if yes(r['page']) else 'n', yn, False)) else 'false'
-    r['widget'] = 'true' if yes(ask('Install the generic widget, to add the radar to any skin (embed.js)? (y/n)',
-                                    'y' if yes(r['widget']) else 'n', yn, False)) else 'false'
-
-    done = {'page': yes(r['page']), 'widget': yes(r['widget']), 'seasons': [], 'belchertown': []}
     std = cfg.setdefault('StdReport', {})
+    done = {'page': False, 'widget': False, 'seasons': [], 'belchertown': []}
 
-    for rep in reports_with_skin(cfg, 'Seasons'):
-        extras = std[rep].get('Extras', {})
-        on = 'weewx_radar_widget' in extras
-        if yes(ask('Show the radar in the Seasons report [[%s]]? (y/n)' % rep, 'y' if on or fresh else 'n', yn, False)):
+    seasons = reports_with_skin(cfg, 'Seasons')
+    hooked = any('weewx_radar_widget' in std[x].get('Extras', {}) for x in seasons)
+    want = yes(ask('Do you want to install in Seasons (y/n)',
+                   'y' if hooked or (fresh and seasons) else 'n', yn, False))
+    if want and not seasons:
+        printer.out('    no report in weewx.conf uses the Seasons skin: nothing to add it to', level=1)
+    for rep in seasons:
+        if want:
             # the radar box on the front page, and a radar page in Seasons' own look
             ex = std[rep].setdefault('Extras', {})
-            ex['weewx_radar_widget'] = url_from(cfg, rep, 'widget.html?theme=light&skin=seasons&page=' +
-                                                page_from_web(cfg, rep, SEASONS_PAGE))
-            ex['weewx_radar_page'] = url_from(cfg, rep, 'index.html?embed=1&skin=seasons&font=' +
-                                              page_from_web(cfg, rep, 'font/OpenSans.woff2'))
+            for k in SKIN_KEYS:
+                ex.pop(k, None)
+            ex['weewx_radar_widget'] = url_from(cfg, rep, 'widget.html?theme=light&skin=seasons&font=' +
+                                                page_from_web(cfg, rep, 'font/OpenSans.woff2') +
+                                                '&page=' + page_from_web(cfg, rep, SEASONS_PAGE))
+            ex['weewx_radar_base'] = url_from(cfg, rep, '.')
             ex['weewx_radar_link'] = SEASONS_PAGE
             set_page_generator(std[rep], SEASONS_PAGE + '.tmpl')
             done['seasons'].append(rep)
-        elif on:
+        else:
             unset_skin_keys(std[rep])
 
-    for rep in reports_with_skin(cfg, 'Belchertown'):
-        if skin_dir and not os.path.isdir(skin_dir('Belchertown')):
-            continue
+    belch = reports_with_skin(cfg, 'Belchertown')
+    if skin_dir and belch and not os.path.isdir(skin_dir('Belchertown')):
+        belch = []
+    hooked = any(is_ours(std[x].get('Extras', {}).get('radar_html', '')) for x in belch)
+    want = yes(ask('Do you want to install in Belchertown (y/n)',
+                   'y' if hooked or (fresh and belch) else 'n', yn, False))
+    if want and not belch:
+        printer.out('    Belchertown is not installed (no report uses it): nothing to add it to', level=1)
+    for rep in belch:
         extras = std[rep].get('Extras', {})
         old = extras.get('radar_html', '')
         theirs = str(old or '').strip() and not is_ours(old)
-        q = 'Use the radar widget as the radar of the Belchertown report [[%s]]?' % rep
-        if theirs:
-            q += ' (replaces your own radar_html, kept in [Radar] belchertown_radar_html)'
-        default = 'y' if is_ours(old) or (fresh and not theirs) else 'n'
-        if yes(ask(q + ' (y/n)', default, yn, False)):
+        if want:
             ex = std[rep].setdefault('Extras', {})
             if theirs:
                 r['belchertown_radar_html'] = old
-            # and a radar page of Belchertown's own: header, menu, footer, light and dark
+                printer.out('    your own radar_html of [[%s]] is kept in [Radar] belchertown_radar_html' % rep, level=1)
+            for k in SKIN_KEYS:
+                ex.pop(k, None)
+            # the widget as the home page's radar, and a radar page of Belchertown's own
             folder = belchertown_folder(cfg, rep)
             ex['radar_html'] = belchertown_html(url_from(cfg, rep, 'widget.html?skin=belchertown&page=' +
                                                          page_from_web(cfg, rep, folder + '/')),
                                                 ex.get('radar_height', 360))
-            ex['weewx_radar_page'] = url_from(cfg, rep, 'index.html?embed=1&skin=belchertown')
+            ex['weewx_radar_base'] = url_from(cfg, rep, '.')
             ex['weewx_radar_folder'] = folder
             set_page_generator(std[rep], folder + '/index.html.tmpl')
             done['belchertown'].append(rep)
@@ -590,6 +630,11 @@ def configure_radar(cfg, printer, ask=console_ask, pillow_available=None, skin_d
             if is_ours(old):
                 std[rep]['Extras']['radar_html'] = r.pop('belchertown_radar_html', '')
             unset_skin_keys(std[rep])
+
+    if not done['seasons'] and not done['belchertown']:
+        done['page'] = done['widget'] = True
+    r['page'] = 'true' if done['page'] else 'false'
+    r['widget'] = 'true' if done['widget'] else 'false'
 
     if not pillow_available:
         printer.out('WARNING: Pillow (the Python imaging library) is not installed. The radar map will work, '
@@ -659,19 +704,18 @@ def summary(cfg, done, printer):
     printer.out('', level=1)
     printer.out('weewx-radar is set up. Restart weewxd; radar.json appears within a minute in %s/jsondata/.' % web,
                 level=1)
-    if done['page']:
-        printer.out('  Radar page:  <your site>/%s/index.html' % cfg['Radar']['web_folder'], level=1)
     for rep in done['seasons']:
-        printer.out('  Seasons [[%s]]: the radar widget in the Radar box; a click opens %s, in the Seasons look'
+        printer.out('  Seasons [[%s]]: the Seasons radar widget in its Radar box, and the Seasons radar page %s'
                     % (rep, SEASONS_PAGE), level=1)
     for rep in done['belchertown']:
-        printer.out("  Belchertown [[%s]]: the radar widget is the home page's radar; a click opens %s/ in the "
-                    "Belchertown look, also in the menu" % (rep, cfg['StdReport'][rep]['Extras']['weewx_radar_folder']),
+        printer.out("  Belchertown [[%s]]: the Belchertown radar widget on its home page, and the Belchertown radar "
+                    "page %s/ (also in its menu)" % (rep, cfg['StdReport'][rep]['Extras']['weewx_radar_folder']),
                     level=1)
-    if done['widget']:
+    if done['page']:
         folder = cfg['Radar']['web_folder']
-        printer.out('  Any other skin: put these two lines in a page where the radar should be\n'
-                    '  (the path from that page to %s/; view="nowcast" for the rain at the station):\n'
+        printer.out('  Generic radar page:  <your site>/%s/index.html' % folder, level=1)
+        printer.out('  Generic widget: put these two lines in any page of your skin where the radar should be\n'
+                    '  (the path from that page to %s/; data-view="nowcast" for the rain at the station):\n'
                     '      <div data-weewx-radar style="height:300px"></div>\n'
                     '      <script src="%s/embed.js" async></script>' % (folder, folder or '.'), level=1)
 

@@ -141,12 +141,12 @@ HOSTS = {
     'seasons.html': '''<!DOCTYPE html><html><head><meta charset="utf-8"><title>Seasons-like</title>
 <style>body{font-family:sans-serif;margin:20px}.widget_title{background:#ddd;padding:4px 8px;font-weight:bold;width:350px}</style></head>
 <body><div id="radar_widget" class="widget"><div class="widget_title">Radar</div><div class="widget_contents">
-<iframe src="radar/widget.html?theme=light" title="Radar" style="display:block;width:350px;max-width:100%;height:300px;border:1px solid #aaa;margin-top:4px"></iframe>
+<iframe src="radar/widget.html?theme=light&skin=seasons&page=../seasons-radar.html" title="Radar" style="display:block;width:350px;max-width:100%;height:300px;border:1px solid #aaa;margin-top:4px"></iframe>
 </div></div></body></html>''',
     'belchertown.html': '''<!DOCTYPE html><html><head><meta charset="utf-8"><title>Belchertown-like</title>
 <style>body{font-family:sans-serif;margin:20px;background:#1e1e1e;color:#eee}</style></head>
 <body class="dark"><h3>Radar</h3><div class="radar_image" style="width:650px">
-<iframe data-weewx-radar src="radar/widget.html" title="Radar" loading="lazy" style="display:block;width:100%;height:360px;border:0"></iframe>
+<iframe data-weewx-radar src="radar/widget.html?skin=belchertown" title="Radar" loading="lazy" style="display:block;width:100%;height:360px;border:0"></iframe>
 </div></body></html>''',
 }
 
@@ -197,29 +197,32 @@ def main():
         pg = page('radar/index.html')
         pg.wait_for_timeout(14000)
         check(pg.locator('.wr-step').count() == len(PAST) + len(CAST), 'page: timeline has every frame (%d)' % pg.locator('.wr-step').count())
-        check('Latest radar' in pg.inner_text('#wrWhen'), 'page: rests on the latest radar after playing: %r' % pg.inner_text('#wrWhen'))
+        check('Latest radar' in pg.inner_text('.wr-when'), 'page: rests on the latest radar after playing: %r' % pg.inner_text('.wr-when'))
         check(seen['osm'] > 0 and not seen['carto'], 'page: no key: OpenStreetMap, no CARTO request')
-        check('Steeple Claydon' in pg.inner_text('#wrStation') and 'Steeple Claydon' in pg.title(), 'page: station name in the title')
-        cred = pg.inner_text('#wrCredits')
+        check('Steeple Claydon' in pg.inner_text('#station') and 'Steeple Claydon' in pg.title(), 'page: station name in the title')
+        cred = pg.inner_text('.wr-credits')
         check(all(s in cred for s in ('LibreWXR', 'Joshua Kimsey', 'CC BY 4.0', 'Open-Meteo', 'OpenStreetMap', 'Natural Earth', 'Leaflet', 'CAP')),
               'page: full credits')
-        check(pg.locator('#wrRadarKey').is_visible() and 'mm/h' in pg.inner_text('#wrRadarKey'), 'page: radar key in mm/h')
-        wk = pg.inner_text('#wrWindKey')
+        check(pg.locator('.wr-key >> nth=0').is_visible() and 'mm/h' in pg.inner_text('.wr-key >> nth=0'), 'page: radar key in mm/h')
+        wk = pg.inner_text('.wr-key >> nth=1')
         check('mph' in wk and 'Model at the station' in wk and 'station' in wk, 'page: wind key, model vs station: %r' % wk.replace('\n', ' '))
-        check(pg.locator('#wrAlert').is_visible() and 'Yellow wind warning' in pg.inner_text('#wrAlert'), 'page: warning at the station shown')
-        col = pg.evaluate("getComputedStyle(document.getElementById('wrAlert')).borderColor")
-        check(col == 'rgb(242, 210, 46)', 'page: "Yellow" warning drawn yellow (severity Severe ignored): %s' % col)
+        check(pg.locator('.wr-alert').is_visible() and 'Yellow wind warning' in pg.inner_text('.wr-alert'), 'page: warning at the station shown')
+        col = pg.evaluate("getComputedStyle(document.querySelector('.wr-alert')).borderLeftColor")
+        check(col.startswith('rgb(242, 210, 46)'), 'page: "Yellow" warning drawn yellow (severity Severe ignored): %s' % col)
         check(pg.evaluate("!!document.querySelector('.leaflet-pane.leaflet-windfill-pane canvas') && !!document.querySelector('.leaflet-windlines-pane canvas')"),
               'page: wind wash and streaks drawn')
         check(pg.evaluate("document.querySelectorAll('.leaflet-borders-pane canvas').length") > 0, 'page: borders canvas')
         check(pg.locator('.wr-own .lbl').count() == 1 and '9 mph' in pg.inner_text('.wr-own .lbl'), "page: station's wind at the pin: %r"
               % (pg.inner_text('.wr-own .lbl') if pg.locator('.wr-own .lbl').count() else None))
         check(seen['radar'] and all(s == 2 for _, _, s, _ in seen['radar']), 'page: colour scheme 2 from radar.json')
+        check('Lexend' not in pg.evaluate("getComputedStyle(document.body).fontFamily") and pg.evaluate("document.body.className") == 'light',
+              'page: the generic page, plain (system font), light with the system')
+        check(pg.evaluate("document.querySelector('[data-layer=radar]').className") == 'wr-btn wr-btn-on', "page: the generic page's own buttons")
         pg.screenshot(path=os.path.join(a.out, '01-page-osm.png'))
-        pg.select_option('#wrWindUnit', 'kmh'); pg.wait_for_timeout(400)
-        check('km/h' in pg.inner_text('.wr-own .lbl') and 'km/h' in pg.inner_text('#wrWindKey'), 'page: Units menu switches the wind to km/h')
-        seen['radar'].clear(); pg.select_option('#wrScheme', '14'); pg.wait_for_timeout(1500)
-        check(seen['radar'] and all(s == 14 for _, _, s, _ in seen['radar']) and 'Windy' in pg.inner_text('#wrRadarKey'), 'page: Colours menu: scheme 14')
+        pg.select_option('.wr-opts select >> nth=1', 'kmh'); pg.wait_for_timeout(400)
+        check('km/h' in pg.inner_text('.wr-own .lbl') and 'km/h' in pg.inner_text('.wr-key >> nth=1'), 'page: Units menu switches the wind to km/h')
+        seen['radar'].clear(); pg.select_option('.wr-opts select >> nth=0', '14'); pg.wait_for_timeout(1500)
+        check(seen['radar'] and all(s == 14 for _, _, s, _ in seen['radar']) and 'Windy' in pg.inner_text('.wr-key >> nth=0'), 'page: Colours menu: scheme 14')
         pg.click('[data-layer="satellite"]'); pg.click('[data-layer="cells"]'); pg.wait_for_timeout(2500)
         check(seen['sat'] > 0 and any('cells=' in u for *_, u in seen['radar']), 'page: satellite and storm cells requested')
         pg.close()
@@ -232,14 +235,14 @@ def main():
         check(seen['carto'] and all('key=cb1_test' in u for u in seen['carto']) and not any('dark_only_labels' in u for u in seen['carto']),
               'page+key: CARTO dark_nolabels with the key, no label tiles (own names)')
         check(10 <= names <= 70, 'page+key: %d place names (max 70)' % names)
-        check(pg.inner_text('[data-layer="satellite"]') == 'Satellit' and 'Regenrate' in pg.inner_text('#wrRadarKey') or
+        check(pg.inner_text('[data-layer="satellite"]') == 'Satellit' and 'Regenrate' in pg.inner_text('.wr-key >> nth=0') or
               pg.inner_text('[data-layer="satellite"]') != 'Satellite', 'page+key: German words (%r)' % pg.inner_text('[data-layer="satellite"]'))
-        check('CARTO' in pg.inner_text('#wrCredits') and 'GeoNames' in pg.inner_text('#wrCredits'), 'page+key: CARTO and GeoNames credited')
+        check('CARTO' in pg.inner_text('.wr-credits') and 'GeoNames' in pg.inner_text('.wr-credits'), 'page+key: CARTO and GeoNames credited')
         pg.screenshot(path=os.path.join(a.out, '02-page-carto-de.png'))
         # dark theme follows the system
         pg.close()
         pg = page('radar/index.html', color_scheme='dark'); pg.wait_for_timeout(7000)
-        check(pg.evaluate("document.documentElement.getAttribute('data-theme')") == 'dark', 'page: dark theme from the system')
+        check(pg.evaluate("[document.body.className, document.querySelector('.wr-root').dataset.theme].join()") == 'dark,dark', 'page: dark with the system')
         pg.screenshot(path=os.path.join(a.out, '03-page-carto-dark.png')); pg.close()
 
         # 3. the widget: map, strip, nowcast; in hosts
@@ -253,16 +256,19 @@ def main():
         check(not wm.locator('#bar').is_visible() and not wm.locator('#credit').is_visible(), 'widget map: no timeline, no credits bar')
         tip = wm.get_attribute('#link', 'title') or ''
         check('LibreWXR' in tip and 'OpenStreetMap' in tip and 'Open the larger radar map' in tip, 'widget map: credits are the tip\'s last line')
-        check((wm.get_attribute('#link', 'href') or '').startswith('index.html') and wm.get_attribute('#link', 'target') == '_top', 'widget map: click opens the page')
+        check(wm.get_attribute('#link', 'href') == 'index.html' and wm.get_attribute('#link', 'target') == '_top', 'widget map: click opens the page')
         hero = wn.inner_text('#nHero'); unit = wn.inner_text('#nUnit')
         check(hero.isdigit() and 'min to rain' in unit, 'nowcast: "%s %s"' % (hero, unit))
         check(wn.locator('#nBars rect').count() == 13 and 'nearest rain' in wn.inner_text('#nFacts').lower(), 'nowcast: 13 bars, facts')
         pg.screenshot(path=os.path.join(a.out, '04-generic-embed.png')); pg.close()
 
         pg = page('seasons.html', w=420, h=380); pg.wait_for_timeout(8000)
+        wf = next(f for f in pg.frames if 'widget.html' in f.url)
+        check(wf.get_attribute('#link', 'href') == '../seasons-radar.html', "Seasons: a click opens the skin's own radar page")
         pg.screenshot(path=os.path.join(a.out, '05-seasons.png')); pg.close()
         pg = page('belchertown.html', w=720, h=440); pg.wait_for_timeout(8000)
         wf = next(f for f in pg.frames if 'widget.html' in f.url)
+        check(wf.get_attribute('#link', 'href') == 'index.html', 'without page=: the generic page')
         check(wf.evaluate("document.documentElement.getAttribute('data-theme')") == 'dark', 'Belchertown: widget follows body.dark')
         pg.evaluate("document.body.className = 'light'"); pg.wait_for_timeout(300)
         check(wf.evaluate("document.documentElement.getAttribute('data-theme')") == 'light', 'Belchertown: and its switch to light')
@@ -285,7 +291,7 @@ def main():
         # 4. failures say what is missing
         os.rename(os.path.join(site, 'radar', 'js', 'leaflet-1.9.4'), os.path.join(site, 'radar', 'js', 'leaflet-x'))
         pg = page('radar/index.html'); pg.wait_for_timeout(2500)
-        check('leaflet-1.9.4/leaflet.js' in pg.inner_text('#wrStatusText'), 'no Leaflet: the page names it: %r' % pg.inner_text('#wrStatusText'))
+        check('leaflet-1.9.4/leaflet.js' in pg.inner_text('.wr-status'), 'no Leaflet: the page names it: %r' % pg.inner_text('.wr-status'))
         pg.close()
         pg = page('radar/widget.html'); pg.wait_for_timeout(2500)
         check('leaflet-1.9.4/leaflet.js' in pg.inner_text('#msg'), 'no Leaflet: the widget names it'); pg.close()
