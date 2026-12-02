@@ -75,6 +75,7 @@ First release of weewx-radar. It is the LibreWXR radar from DivumWX-3 (3.0.0β),
   - WeeWX's `$current` wind, put on the Seasons and Belchertown radar pages by their reports (`data-station-wind`);
   - a copy in `radar.json` (`station_now`).
 - With none under 45 minutes old, the key shows "station —" instead of leaving it out, and the browser console names the sources and their age. Before, a stale or missing `station.json` made the station's wind vanish without a word.
+- **Wind is off by default**, on the page and in the widget, to keep well within Open-Meteo's limits. A visitor can turn it on with the page's Wind button. That is never remembered: the page opens with wind off again next time, also when brought back with the Back button. With wind off, browsers make no Open-Meteo requests at all. The station's own wind (the arrow at the pin) always shows; it does not come from Open-Meteo.
 - **The model's wind is now fetched by the station, not by every visitor.**
   - Before, each page and widget asked Open-Meteo for a 9 × 9 grid on every load and every pan to a new area. Open-Meteo counts each point as a call, so 81 calls a time soon hit its free limit (600 a minute, 5,000 an hour, 10,000 a day per IP), and the map showed "Wind unavailable (Open-Meteo) · HTTP 429".
   - Now the service fetches a 13 × 13 grid over ±900 km round the station once an hour (169 calls, about 4,000 a day) into `jsondata/wind.json`. Every page and widget draws from that file, with no Open-Meteo calls of their own.

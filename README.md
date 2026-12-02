@@ -155,7 +155,7 @@ The page's Colours menu, Map brightness slider and Units menu are remembered in 
 | `wind_unit` | auto | mph, kmh, kt, ms, bf; auto: your reports' own units |
 | `rain_unit` | auto | mm, in; auto: your reports' own units |
 | `language` | auto | en, de, fr, … (32 languages); auto: the visitor's browser |
-| `wind_model` | true | fetch the map's wind (Open-Meteo) here, into `wind.json`, so visitors' browsers make no Open-Meteo calls |
+| `wind_model` | true | fetch the map's wind (Open-Meteo) here, into `wind.json`, so visitors' browsers make no Open-Meteo calls. The map's Wind layer is off by default; this only gets it ready for visitors who turn it on. `false` saves the station's calls, but then a visitor who turns Wind on asks Open-Meteo directly (81 calls a view). |
 | `wind_model_every` | 3600 | seconds between fetches (minimum 900) |
 | `wind_model_grid` | 13 | grid points a side. Each fetch costs grid × grid of Open-Meteo's free calls: 13 → 169 an hour, about 4,000 a day (the free limit is 10,000 a day, 5,000 an hour) |
 | `wind_model_km` | 900 | the grid reaches this far from the station each way |
@@ -178,7 +178,10 @@ These choices come from many rounds on a live site, so please keep them:
 - **White coastlines and borders** above the radar (Natural Earth 1:10m). UK map units are drawn dashed.
 - **Place names in Arial, weight 400, white with a thin dark outline**, about as dense as Windy's. CARTO's own labels are blurry and too bold.
 - **Each layer in its own colours, with a key that has the values written on it.** The radar key uses LibreWXR's own colour table with mm/h or in/h; the wind key is in the visitor's units.
-- **Wind as on Windy, on by default.** Windy's speed colours are a wash under the radar, with white streaks at 0.1 px per frame per m/s. The key shows the model's wind at the station beside the station's own. The model's wind is fetched by your station once an hour (`wind.json`), not by every visitor.
+- **Wind as on Windy, off by default.** Windy's speed colours are a wash under the radar, with white streaks at 0.1 px per frame per m/s. The key shows the model's wind at the station beside the station's own. The model's wind is fetched by your station once an hour (`wind.json`), not by every visitor.
+  - It starts off on every page and widget, to keep well within Open-Meteo's usage limits.
+  - A visitor turns it on with the page's **Wind** button. That lasts only while the page is open: it is never remembered, so the page opens with wind off again, also when brought back with the Back button.
+  - The widget has no model wind. Your station's own wind, the arrow at the pin, always shows; it does not come from Open-Meteo.
 - **Warnings coloured by their own level** (yellow, amber/orange, red, MeteoAlarm's awareness level), else by CAP severity.
 - **The widget's map view is just the map**: no timeline, no credits bar. The credits are the hover tip's last line. The strip view and the pages show the full credits.
 - **Everything around the map belongs to the skin**: fonts, colours, buttons, header and menu are Seasons', Belchertown's, or a plain look on the generic page.

@@ -218,7 +218,7 @@ body.nowcast #box{ display:none; }
     var to = pageUrl();
     if (to) link.setAttribute('href', to); else link.removeAttribute('href');
     link.title = tip();
-    rm.setWind(true);
+    // no wind in the widget: it starts off everywhere (Open-Meteo's usage limits); the page has the Wind button
     frames();
     setInterval(function(){ if (!document.hidden && onScreen) frames(); }, MAPS_REFRESH_MS);
     setInterval(function(){ if (!document.hidden && onScreen) rm.readOwn(); }, 60 * 1000);

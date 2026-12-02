@@ -36,7 +36,7 @@ Attributes of the element:
   'use strict';
   var R = window.WeewxRadar;
   var REFRESH_MS = 2 * 60 * 1000, CFG_POLL_MS = 60 * 1000, FRAME_MS = 500;
-  var LAYERS = [['radar', 'Radar', true], ['satellite', 'Satellite', false], ['wind', 'Wind', true], ['arrows', 'Motion', false],
+  var LAYERS = [['radar', 'Radar', true], ['satellite', 'Satellite', false], ['wind', 'Wind', false], ['arrows', 'Motion', false],
                 ['cells', 'Storm cells', false], ['lightning', 'Lightning', false], ['alerts', 'Warnings', true], ['coverage', 'Coverage', false]];
 
   function el(tag, attrs, html){
@@ -189,7 +189,7 @@ Attributes of the element:
       rm.on.alerts = true;
       scheme.value = String(rm.scheme); windU.value = R.windUnit(); rainU.value = R.rainUnit();
       setButtons(); setRadarKey(); setWindKey(); credits();
-      rm.setWind(true);
+      // wind starts off (Open-Meteo's usage limits); turned on, it lasts only while the page is open
       rm.loadFrames(0);          // plays once through, then rests on the latest radar
       rm.loadAlerts();
       rm.map.on('moveend', function(){ if (rm.on.alerts) rm.loadAlerts(); });
@@ -224,6 +224,10 @@ Attributes of the element:
     tabs.addEventListener('keydown', function(e){
       var b = e.target.closest('[data-layer]');
       if (b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(b.getAttribute('data-layer')); }
+    });
+    // a page brought back by the Back button opens with wind off too, as a fresh one does
+    window.addEventListener('pageshow', function(e){
+      if (e.persisted && rm && rm.on.wind) { rm.on.wind = false; rm.setWind(false); setButtons(); setWindKey(); credits(); }
     });
     play.addEventListener('click', function(){ if (!rm) return; if (rm.timer) rm.stop(); else rm.play(FRAME_MS); });
     // Colours, Map and Units are remembered in this browser; the widgets on the site follow them.

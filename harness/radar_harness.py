@@ -198,6 +198,9 @@ def main():
     with sync_playwright() as p:
         br = p.chromium.launch(executable_path=a.chrome) if a.chrome else p.chromium.launch()
 
+        def wind_on(pg):
+            pg.click('[data-layer=wind]'); pg.wait_for_timeout(3000)
+
         def page(path, w=1400, h=900, **ctx):
             c = br.new_context(viewport={'width': w, 'height': h}, **ctx)
             pg = c.new_page(); setup(pg)
@@ -212,8 +215,13 @@ def main():
         check('Latest radar' in pg.inner_text('.wr-when'), 'page: rests on the latest radar after playing: %r' % pg.inner_text('.wr-when'))
         check(seen['osm'] > 0 and not seen['carto'], 'page: no key: OpenStreetMap, no CARTO request')
         check('Steeple Claydon' in pg.inner_text('#station') and 'Steeple Claydon' in pg.title(), 'page: station name in the title')
+        check(pg.get_attribute('[data-layer=wind]', 'aria-pressed') == 'false' and not pg.locator('.wr-key >> nth=1').is_visible()
+              and not pg.evaluate("!!document.querySelector('.leaflet-windfill-pane canvas')") and 'Wind Open-Meteo' not in pg.inner_text('.wr-credits'),
+              'page: wind off by default (no wash, no key, no wind credit)')
+        check(pg.locator('.wr-own .lbl').count() == 1, "page: the station's own wind at the pin even with wind off")
+        wind_on(pg)
         cred = pg.inner_text('.wr-credits')
-        check(all(s in cred for s in ('LibreWXR', 'Joshua Kimsey', 'CC BY 4.0', 'Open-Meteo', 'OpenStreetMap', 'Natural Earth', 'Leaflet', 'CAP')),
+        check(all(s in cred for s in ('LibreWXR', 'Joshua Kimsey', 'CC BY 4.0', 'Wind Open-Meteo', 'OpenStreetMap', 'Natural Earth', 'Leaflet', 'CAP')),
               'page: full credits')
         check(pg.locator('.wr-key >> nth=0').is_visible() and 'mm/h' in pg.inner_text('.wr-key >> nth=0'), 'page: radar key in mm/h')
         wk = pg.inner_text('.wr-key >> nth=1')
@@ -238,20 +246,26 @@ def main():
         check(seen['radar'] and all(s == 14 for _, _, s, _ in seen['radar']) and 'Windy' in pg.inner_text('.wr-key >> nth=0'), 'page: Colours menu: scheme 14')
         pg.click('[data-layer="satellite"]'); pg.click('[data-layer="cells"]'); pg.wait_for_timeout(2500)
         check(seen['sat'] > 0 and any('cells=' in u for *_, u in seen['radar']), 'page: satellite and storm cells requested')
+        pg.reload(); pg.wait_for_timeout(3000)
+        check(pg.get_attribute('[data-layer=wind]', 'aria-pressed') == 'false' and not pg.evaluate("!!document.querySelector('.leaflet-windfill-pane canvas')")
+              and pg.locator('.wr-opts select >> nth=0').input_value() == '14',
+              'page reopened: wind off again (not remembered), while Colours is remembered')
         pg.close()
 
         # no wind.json (an older service): the browser asks Open-Meteo; a 429 is shown and waited out
         wj = os.path.join(site, 'radar', 'jsondata', 'wind.json'); os.rename(wj, wj + '.bak')
         seen['om'] = 0
-        pg = page('radar/index.html'); pg.wait_for_timeout(5000)
+        pg = page('radar/index.html'); pg.wait_for_timeout(3000)
+        check(seen['om'] == 0, 'no wind.json, wind off: no Open-Meteo request at all')
+        wind_on(pg)
         check(seen['om'] == 1 and 'Model at the station' in pg.inner_text('.wr-key >> nth=1'), 'no wind.json: one direct Open-Meteo request')
         pg.close()
         OM_STATUS['code'] = 429; seen['om'] = 0
         c = br.new_context(viewport={'width': 1400, 'height': 900}); pg = c.new_page(); setup(pg)
-        pg.goto(url + 'radar/index.html'); pg.wait_for_timeout(5000)
+        pg.goto(url + 'radar/index.html'); pg.wait_for_timeout(3000); wind_on(pg)
         wk = ' '.join(pg.inner_text('.wr-key >> nth=1').split())
         check(seen['om'] == 1 and 'HTTP 429' in wk, 'Open-Meteo 429: the key says so: %r' % wk)
-        pg.reload(); pg.wait_for_timeout(5000)
+        pg.reload(); pg.wait_for_timeout(3000); wind_on(pg)
         wk = ' '.join(pg.inner_text('.wr-key >> nth=1').split())
         check(seen['om'] == 1 and 'HTTP 429, 30 min' in wk, 'after a 429 the browser waits 30 min, no new requests: %r' % wk)
         c.close()
@@ -262,7 +276,7 @@ def main():
         os.rename(wj, wj + '.bak'); seen['om'] = 0
         write_radar(site, wind_model={'ok': False, 'error': 'Open-Meteo answered HTTP 429: Daily API request limit exceeded. Please try again tomorrow.',
                                       'at': now, 'next': now + 10800})
-        pg = page('radar/index.html'); pg.wait_for_timeout(5000)
+        pg = page('radar/index.html'); pg.wait_for_timeout(3000); wind_on(pg)
         wk = ' '.join(pg.inner_text('.wr-key >> nth=1').split())
         check(seen['om'] == 0 and 'station: Open-Meteo answered HTTP 429: Daily API request limit exceeded' in wk,
               "station refused: its reason in the key, no browser calls: %r" % wk)
@@ -272,7 +286,7 @@ def main():
         pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         pg.wait_for_timeout(500)
         pg.close()
-        pg = page('radar/index.html'); pg.wait_for_timeout(5000)
+        pg = page('radar/index.html'); pg.wait_for_timeout(3000); wind_on(pg)
         check(seen['om'] == 0 and 'Model at the station' in pg.inner_text('.wr-key >> nth=1'), 'the station fetched: wind from wind.json')
         pg.close()
         write_radar(site)
@@ -280,7 +294,7 @@ def main():
         # station wind: stale station.json -> a dash in the key, no arrow; a fresh copy in radar.json -> used
         sj = os.path.join(site, 'radar', 'jsondata', 'station.json')
         R.write_json(sj, {'generated': now - 3 * 3600, 'dateTime': now - 3 * 3600, 'units': 'm/s', 'speed': 4.2, 'gust': 7.9, 'dir': 240})
-        pg = page('radar/index.html'); pg.wait_for_timeout(6000)
+        pg = page('radar/index.html'); pg.wait_for_timeout(4000); wind_on(pg)
         wk = pg.inner_text('.wr-key >> nth=1')
         check(pg.locator('.wr-own').count() == 0 and 'station \u2014' in wk, 'stale station.json: no arrow, the key says station \u2014: %r' % wk.replace('\n', ' '))
         pg.close()
@@ -296,7 +310,7 @@ def main():
 <div data-weewx-radar-page data-station-wind="3.1,5.5,90,%d"></div>
 <script src="radar/js/leaflet-1.9.4/leaflet.js"></script><script src="radar/js/weewx-radar.js"></script><script src="radar/js/radar-page.js"></script>
 </body></html>''' % (now - 300))
-        pg = page('skinpage.html'); pg.wait_for_timeout(6000)
+        pg = page('skinpage.html'); pg.wait_for_timeout(4000); wind_on(pg)
         check(pg.locator('.wr-own .lbl').count() == 1 and '7 mph' in pg.inner_text('.wr-own .lbl') and 'station 7 mph' in pg.inner_text('.wr-key >> nth=1'),
               "no station.json: the skin report's wind used")
         pg.close()
@@ -329,6 +343,8 @@ def main():
         check(wm.locator('.wr-place').count() <= 30 and wm.locator('#segs span').count() == 7 + len(CAST), 'widget: last hour + nowcast (%d frames), <= 30 names'
               % wm.locator('#segs span').count())
         check(not wm.locator('#bar').is_visible() and not wm.locator('#credit').is_visible(), 'widget map: no timeline, no credits bar')
+        check(not wm.evaluate("!!document.querySelector('.leaflet-windfill-pane canvas')") and wm.locator('.wr-own').count() == 1,
+              "widget: no model wind (off), the station's own wind at the pin")
         tip = wm.get_attribute('#link', 'title') or ''
         check('LibreWXR' in tip and 'OpenStreetMap' in tip and 'Open the larger radar map' in tip, 'widget map: credits are the tip\'s last line')
         check(wm.get_attribute('#link', 'href') == 'index.html' and wm.get_attribute('#link', 'target') == '_top', 'widget map: click opens the page')

@@ -28,6 +28,8 @@ values written on it.
 
 Map library: Leaflet 1.9.4 (BSD-2), js/leaflet-1.9.4/.
 
+Wind is off when a page or widget opens; a visitor can turn it on for as long
+as the page is open, but that is never remembered.
 Visitor settings, remembered in the browser (localStorage) and followed by
 every radar page and widget of the site: radarColourScheme,
 radarMapBrightness, radarWindUnit, radarRainUnit. URL parameters win:
@@ -293,7 +295,9 @@ the Belchertown page, or index.html); the map's look is the same in every skin.
     var lat = +cfg.lat, lon = +cfg.lon;
     var server = String(cfg.server || 'https://api.librewxr.net').replace(/\/+$/, '');
     this.cfg = cfg; this.lat = lat; this.lon = lon; this.server = server; this.P = P;
-    this.on = { radar: true, satellite: false, wind: true, arrows: false, cells: false, lightning: false, alerts: false, coverage: false };
+    // Wind starts off, and a visitor's "on" is never remembered: it lasts only
+    // while the page is open (fewer Open-Meteo calls; see loadWind).
+    this.on = { radar: true, satellite: false, wind: false, arrows: false, cells: false, lightning: false, alerts: false, coverage: false };
     this.theme = document.documentElement.getAttribute('data-theme') || 'dark';
     var map = this.map = L.map(el, { zoomControl: profileName === 'page', attributionControl: false, fadeAnimation: profileName === 'page',
                                      zoomSnap: 0.5, minZoom: 3, maxZoom: P.maxZoom }).setView([lat, lon], +Q.get('zoom') || P.zoom);
